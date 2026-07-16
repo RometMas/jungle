@@ -8,6 +8,8 @@ interface Props {
   disabled?: boolean;
   onFeedback?: (message: string) => void;
   onError?: (message: string) => void;
+  onUploadSuccess?: () => void;
+  onUploadError?: () => void;
 }
 
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -19,6 +21,8 @@ export function AvatarEditor({
   disabled = false,
   onFeedback,
   onError,
+  onUploadSuccess,
+  onUploadError,
 }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -106,9 +110,14 @@ export function AvatarEditor({
       const updatedProfile = await uploadMyAvatar(selectedFile);
       onProfileUpdated(updatedProfile);
       onFeedback?.('Avatar mis a jour.');
+      onUploadSuccess?.();
       resetPreview();
     } catch (error) {
-      onError?.(toPlayerServiceError(error).message);
+      const serviceError = toPlayerServiceError(error);
+      onError?.(serviceError.message);
+      if (serviceError.code === 'AVATAR_UPLOAD_FAILED') {
+        onUploadError?.();
+      }
     } finally {
       setUploading(false);
     }

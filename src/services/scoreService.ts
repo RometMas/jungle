@@ -31,6 +31,14 @@ export interface LeaderboardEntry {
   avatarUrl: string | null;
 }
 
+export interface LeaderboardPage {
+  rows: LeaderboardEntry[];
+  totalCount: number;
+  page: number;
+  pageSize: number;
+  totalPages: number;
+}
+
 export async function saveScore(entry: ScoreEntry): Promise<boolean> {
   if (!supabase) return false;
 
@@ -52,6 +60,20 @@ export async function saveScore(entry: ScoreEntry): Promise<boolean> {
         mango: 0,
       },
       relicCount: 0,
+      analyticsSummary: {
+        perfectCount: 0,
+        superCount: 0,
+        goodCount: 0,
+        missCount: 0,
+        gameplayClicks: 0,
+        emptyClicks: 0,
+        trapsDisplayed: 0,
+        trapsClicked: 0,
+        bonusesDisplayed: 0,
+        bonusesCaught: 0,
+        lastSectionReached: 1,
+        durationMs: 0,
+      },
     };
 
     await saveMyBestScore({
@@ -65,8 +87,28 @@ export async function saveScore(entry: ScoreEntry): Promise<boolean> {
   }
 }
 
-export async function fetchLeaderboard(): Promise<LeaderboardEntry[]> {
-  if (!supabase) return [];
+export async function fetchLeaderboardPage(
+  page = 1,
+  pageSize = 20
+): Promise<LeaderboardPage> {
+  if (!supabase) {
+    return {
+      rows: [],
+      totalCount: 0,
+      page: 1,
+      pageSize,
+      totalPages: 0,
+    };
+  }
+
+  const normalizedPage = Number.isFinite(page) && page > 0 ? Math.floor(page) : 1;
+  const normalizedPageSize = Number.isFinite(pageSize) && pageSize > 0
+    ? Math.floor(pageSize)
+    : 20;
+
+  const from = (normalizedPage - 1) * normalizedPageSize;
+  const to = from + normalizedPageSize - 1;
+
   try {
     await ensureAnonymousSession();
 
@@ -76,10 +118,19 @@ export async function fetchLeaderboard(): Promise<LeaderboardEntry[]> {
       .order('score', { ascending: false })
       .order('accuracy', { ascending: false })
       .order('max_combo', { ascending: false })
-      .limit(20);
-    if (error || !data) return [];
+      .range(from, to);
 
-    return (data as LeaderboardRow[]).map((row) => ({
+    if (error || !data) {
+      return {
+        rows: [],
+        totalCount: 0,
+        page: normalizedPage,
+        pageSize: normalizedPageSize,
+        totalPages: 0,
+      };
+    }
+
+    const rows = (data as LeaderboardRow[]).map((row) => ({
       pseudo: row.pseudo,
       score: row.score,
       accuracy: row.accuracy,
@@ -88,9 +139,37 @@ export async function fetchLeaderboard(): Promise<LeaderboardEntry[]> {
       avatarUpdatedAt: row.avatar_updated_at,
       avatarUrl: getAvatarPublicUrl(row.avatar_path, row.avatar_updated_at),
     }));
+
+    const { count: totalCountValue } = await supabase
+      .from('heinz_fest_jungle_leaderboard')
+      .select('*', { count: 'exact', head: true });
+
+    const totalCount = totalCountValue ?? 0;
+    const totalPages = totalCount > 0
+      ? Math.ceil(totalCount / normalizedPageSize)
+      : 0;
+
+    return {
+      rows,
+      totalCount,
+      page: normalizedPage,
+      pageSize: normalizedPageSize,
+      totalPages,
+    };
   } catch {
-    return [];
+    return {
+      rows: [],
+      totalCount: 0,
+      page: normalizedPage,
+      pageSize: normalizedPageSize,
+      totalPages: 0,
+    };
   }
+}
+
+export async function fetchLeaderboard(page = 1, pageSize = 20): Promise<LeaderboardEntry[]> {
+  const { rows } = await fetchLeaderboardPage(page, pageSize);
+  return rows;
 }
 
 export const getLeaderboard = fetchLeaderboard;

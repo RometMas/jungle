@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { BeatTarget, FLASH_MESSAGES, SECTION_TRANSITIONS, SpecialTargetEvent, generateSpecialTargetEvents } from './beatmap';
 import {
   Judgment,
+  GameAnalyticsSummary,
   getJudgment,
   getMultiplier,
   JUDGMENT_SCORES,
@@ -103,6 +104,13 @@ export class RhythmScene extends Phaser.Scene {
   private specialEvents: SpecialTargetEvent[] = [];
   private specialEventIndex = 0;
   private activeSpecialTargets: ActiveSpecialTarget[] = [];
+  private gameplayClicks = 0;
+  private emptyClicks = 0;
+  private trapsDisplayed = 0;
+  private trapsClicked = 0;
+  private bonusesDisplayed = 0;
+  private bonusesCaught = 0;
+  private lastSectionReached = 1;
 
   private bg!: Phaser.GameObjects.Rectangle;
   private bgCircles: Phaser.GameObjects.Arc[] = [];
@@ -133,6 +141,13 @@ export class RhythmScene extends Phaser.Scene {
     this.specialEvents = generateSpecialTargetEvents(getGameplayDurationMs());
     this.specialEventIndex = 0;
     this.activeSpecialTargets = [];
+    this.gameplayClicks = 0;
+    this.emptyClicks = 0;
+    this.trapsDisplayed = 0;
+    this.trapsClicked = 0;
+    this.bonusesDisplayed = 0;
+    this.bonusesCaught = 0;
+    this.lastSectionReached = 1;
   }
 
   create() {
@@ -323,6 +338,11 @@ export class RhythmScene extends Phaser.Scene {
         durationMs: transition.durationMs,
       } as SectionPayload);
 
+      this.lastSectionReached = Math.max(
+        this.lastSectionReached,
+        Math.min(SECTION_TRANSITIONS.length + 1, this.sectionTransitionIndex + 2)
+      );
+
       this.sectionTransitionIndex++;
     }
 
@@ -350,6 +370,11 @@ export class RhythmScene extends Phaser.Scene {
       const event = this.specialEvents[this.specialEventIndex];
       if (currentTimeMs < event.timeMs) {
         break;
+      }
+
+      if (event.timeMs < this.inputLockedUntilMs || currentTimeMs < this.inputLockedUntilMs) {
+        this.specialEventIndex++;
+        continue;
       }
 
       const sameTypeActive = this.activeSpecialTargets.some(
@@ -529,6 +554,8 @@ export class RhythmScene extends Phaser.Scene {
       return;
     }
 
+    this.gameplayClicks++;
+
     const normalTarget = this.findNormalTargetAt(pointerX, pointerY, currentTimeMs);
     if (normalTarget) {
       this.processTarget(normalTarget);
@@ -558,6 +585,8 @@ export class RhythmScene extends Phaser.Scene {
         scoreDelta: 0,
       } as ScorePayload);
     }
+
+    this.emptyClicks++;
   }
 
   private findNormalTargetAt(
@@ -760,6 +789,7 @@ export class RhythmScene extends Phaser.Scene {
         hitRadius: radius + 16,
         processed: false,
       });
+      this.trapsDisplayed++;
       return;
     }
 
@@ -800,6 +830,7 @@ export class RhythmScene extends Phaser.Scene {
       processed: false,
       bonusMotion,
     });
+    this.bonusesDisplayed++;
   }
 
   private findValidRottenSpawnPosition(
@@ -952,6 +983,7 @@ export class RhythmScene extends Phaser.Scene {
 
     this.score = Math.max(0, this.score - ROTTEN_FRUIT_PENALTY);
     this.combo = 0;
+    this.trapsClicked++;
 
     this.showFloatingText(target.container.x, target.container.y, 'PIÈGE ! -300', '#eee4cb');
 
@@ -984,6 +1016,7 @@ export class RhythmScene extends Phaser.Scene {
 
     this.score += BONUS_TARGET_POINTS;
     this.relicCount++;
+    this.bonusesCaught++;
 
     this.showFloatingText(target.container.x, target.container.y, 'RELIQUE TROUVÉE +500', '#d0aa67');
 
@@ -1091,6 +1124,21 @@ export class RhythmScene extends Phaser.Scene {
       ? Math.round(((this.perfectCount * 1 + this.superCount * 0.75 + this.goodCount * 0.5) / total) * 10000) / 100
       : 0;
 
+    const analyticsSummary: GameAnalyticsSummary = {
+      perfectCount: this.perfectCount,
+      superCount: this.superCount,
+      goodCount: this.goodCount,
+      missCount: this.missCount,
+      gameplayClicks: this.gameplayClicks,
+      emptyClicks: this.emptyClicks,
+      trapsDisplayed: this.trapsDisplayed,
+      trapsClicked: this.trapsClicked,
+      bonusesDisplayed: this.bonusesDisplayed,
+      bonusesCaught: this.bonusesCaught,
+      lastSectionReached: this.lastSectionReached,
+      durationMs: Math.max(0, Math.round(getGameplayTimeMs())),
+    };
+
     const results = {
       score: this.score,
       perfectCount: this.perfectCount,
@@ -1103,6 +1151,7 @@ export class RhythmScene extends Phaser.Scene {
       accuracy,
       collectedByType: this.collectedByType,
       relicCount: this.relicCount,
+      analyticsSummary,
     };
 
     emit(EVT_GAME_OVER, results);

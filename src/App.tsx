@@ -4,6 +4,8 @@ import { GameScreen } from './components/GameScreen';
 import { StartScreen } from './components/StartScreen';
 import { ResultScreen } from './components/ResultScreen';
 import { Leaderboard } from './components/Leaderboard';
+import { AnalyticsScreen } from './components/AnalyticsScreen';
+import { AboutScreen } from './components/AboutScreen';
 import { GameResults, GameScreen as Screen } from './types/game';
 import {
   stopAllAudio,
@@ -13,12 +15,14 @@ import {
   preloadAllAudio,
 } from './services/audioService';
 import { ensureAnonymousSession } from './services/authService';
+import { trackAnalyticsEvent } from './services/analyticsService';
 import { offAll } from './game/gameEvents';
 import { destroyGame } from './game/Game';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>('welcome');
   const [results, setResults] = useState<GameResults | null>(null);
+  const [leaderboardBackScreen, setLeaderboardBackScreen] = useState<Screen>('start');
 
   // Preload all audio without playing
   useEffect(() => {
@@ -30,8 +34,16 @@ export default function App() {
   }, []);
 
   const handleEnter = useCallback(() => {
-    void playWaitingMusic();
+    const waitingPromise = playWaitingMusic();
     setScreen('start');
+
+    void trackAnalyticsEvent('welcome_enter_clicked');
+
+    void waitingPromise.then((started) => {
+      if (!started) {
+        void trackAnalyticsEvent('audio_start_failed');
+      }
+    });
 
     void ensureAnonymousSession().catch(() => {
       // L'erreur est deja geree et loggee une seule fois dans authService.
@@ -67,13 +79,27 @@ export default function App() {
     void playWaitingMusic();
   }, []);
 
-  const handleShowLeaderboard = useCallback(() => {
+  const handleShowLeaderboardFromStart = useCallback(() => {
+    setLeaderboardBackScreen('start');
     setScreen('leaderboard');
   }, []);
 
-  const handleBackFromLeaderboard = useCallback(() => {
-    setScreen('start');
+  const handleShowLeaderboardFromResult = useCallback(() => {
+    setLeaderboardBackScreen('result');
+    setScreen('leaderboard');
   }, []);
+
+  const handleShowAnalytics = useCallback(() => {
+    setScreen('analytics');
+  }, []);
+
+  const handleShowAbout = useCallback(() => {
+    setScreen('about');
+  }, []);
+
+  const handleBackFromLeaderboard = useCallback(() => {
+    setScreen(leaderboardBackScreen === 'result' && results ? 'result' : 'start');
+  }, [leaderboardBackScreen, results]);
 
   return (
     <div className="app">
@@ -81,7 +107,12 @@ export default function App() {
         <WelcomeScreen onEnter={handleEnter} />
       )}
       {screen === 'start' && (
-        <StartScreen onPlay={handlePlay} onLeaderboard={handleShowLeaderboard} />
+        <StartScreen
+          onPlay={handlePlay}
+          onLeaderboard={handleShowLeaderboardFromStart}
+          onAnalytics={handleShowAnalytics}
+          onAbout={handleShowAbout}
+        />
       )}
       {screen === 'countdown' && (
         <GameScreen
@@ -94,10 +125,17 @@ export default function App() {
           results={results}
           onReplay={handleReplay}
           onHome={handleHome}
+          onLeaderboard={handleShowLeaderboardFromResult}
         />
       )}
       {screen === 'leaderboard' && (
         <Leaderboard onBack={handleBackFromLeaderboard} />
+      )}
+      {screen === 'analytics' && (
+        <AnalyticsScreen onBack={handleBackFromLeaderboard} />
+      )}
+      {screen === 'about' && (
+        <AboutScreen onBack={handleBackFromLeaderboard} />
       )}
     </div>
   );

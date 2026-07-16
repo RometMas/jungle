@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { QrShareModal } from './QrShareModal';
+import { trackAnalyticsEvent } from '../services/analyticsService';
 
 interface Props {
   onEnter: () => void;
@@ -10,6 +11,7 @@ export function WelcomeScreen({ onEnter }: Props) {
   const [isQrOpen, setIsQrOpen] = useState(false);
 
   const handleOpenQrCode = () => {
+    void trackAnalyticsEvent('share_clicked');
     setIsQrOpen(true);
   };
 

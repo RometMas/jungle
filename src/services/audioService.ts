@@ -5,6 +5,53 @@ import victoryUrl from '../assets/audio/victory-theme.mp3';
 let waitingAudio: HTMLAudioElement | null = null;
 let gameplayAudio: HTMLAudioElement | null = null;
 let victoryAudio: HTMLAudioElement | null = null;
+let audioContext: AudioContext | null = null;
+let gameplaySourceNode: MediaElementAudioSourceNode | null = null;
+let gameplayAnalyserNode: AnalyserNode | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+
+  if (!audioContext) {
+    const Ctx = window.AudioContext || (window as any).webkitAudioContext;
+    if (!Ctx) {
+      return null;
+    }
+    audioContext = new Ctx();
+  }
+
+  return audioContext;
+}
+
+function ensureGameplayAudioGraph(): void {
+  if (gameplaySourceNode && gameplayAnalyserNode) {
+    return;
+  }
+
+  const context = getAudioContext();
+  if (!context) {
+    return;
+  }
+
+  const audio = getGameplay();
+
+  if (!gameplaySourceNode) {
+    gameplaySourceNode = context.createMediaElementSource(audio);
+  }
+
+  if (!gameplayAnalyserNode) {
+    gameplayAnalyserNode = context.createAnalyser();
+    gameplayAnalyserNode.fftSize = 256;
+    gameplayAnalyserNode.smoothingTimeConstant = 0.76;
+    gameplayAnalyserNode.minDecibels = -94;
+    gameplayAnalyserNode.maxDecibels = -18;
+  }
+
+  gameplaySourceNode.connect(gameplayAnalyserNode);
+  gameplayAnalyserNode.connect(context.destination);
+}
 
 function getWaiting(): HTMLAudioElement {
   if (!waitingAudio) {
@@ -50,7 +97,12 @@ async function safePlay(
       error instanceof DOMException
       && error.name === 'NotAllowedError';
 
-    if (!isAutoplayRestriction && !isInterruptedPlay) {
+    if (isInterruptedPlay) {
+      // Changement de piste volontaire: ne pas traiter comme echec technique.
+      return true;
+    }
+
+    if (!isAutoplayRestriction) {
       console.error(
         `[AUDIO] Impossible de jouer ${label}`,
         error
@@ -85,6 +137,16 @@ export function stopWaitingMusic(): void {
 
 export async function playGameplayMusic(): Promise<boolean> {
   const audio = getGameplay();
+  ensureGameplayAudioGraph();
+
+  const context = getAudioContext();
+  if (context && context.state === 'suspended') {
+    try {
+      await context.resume();
+    } catch {
+      // Ignore: audio playback can still fail safely in safePlay.
+    }
+  }
 
   audio.currentTime = 0;
 
@@ -99,6 +161,11 @@ export function stopGameplayMusic(): void {
     gameplayAudio.pause();
     gameplayAudio.currentTime = 0;
   }
+}
+
+export function getGameplayAnalyser(): AnalyserNode | null {
+  ensureGameplayAudioGraph();
+  return gameplayAnalyserNode;
 }
 
 export function getGameplayTimeMs(): number {

@@ -888,6 +888,80 @@ Résultat du build :
 
 Validation manuelle requise :
 
+### 2026-07-16 23:59 — Analytics privees (sessions + evenements clefs)
+
+Realise :
+
+- Ajout d'un systeme d'analytics **prive** et volontairement limite, reserve au createur du jeu et aux organisateurs.
+- Aucune metrique analytics n'est affichee dans l'interface joueur.
+- Ajout de deux tables privees :
+  - `public.heinz_fest_jungle_game_sessions` (1 ligne par partie),
+  - `public.heinz_fest_jungle_analytics_events` (evenements UI importants).
+- Aucune collecte de clic individuel en base : les compteurs gameplay sont accumules localement puis envoyes en fin de partie.
+- Aucune collecte de coordonnees de clic, aucune donnee personnelle additionnelle (pas d'IP, pas d'email, pas d'UA complet, pas de geoloc precise).
+- Ecritures analytics via RPC securisees (`security definer`, `set search_path = ''`), sans `user_id` fourni par le frontend.
+- Lecture/CRUD directs revoques pour `anon` et `authenticated` sur les tables analytics.
+- Ajout des RPC :
+  - `start_game_session(requested_device_type text)`,
+  - `update_game_session_progress(requested_session_id, requested_duration_ms, requested_last_section_reached)`,
+  - `complete_game_session(...)`,
+  - `track_analytics_event(requested_event_name, requested_game_session_id default null)`.
+- Limitation anti-abus simple : max 100 evenements analytics par utilisateur et par heure.
+- Integration frontend non bloquante (`src/services/analyticsService.ts`) :
+  - demarrage de session au debut reel du gameplay,
+  - progression envoyee environ toutes les 30s + changement de section + page masquee + cleanup,
+  - completion envoyee en arriere-plan a la fin,
+  - aucune interruption de gameplay en cas d'erreur analytics.
+- Evenements engages integres :
+  - `welcome_enter_clicked`, `play_clicked`, `tutorial_skipped`, `tutorial_completed`, `leaderboard_viewed`,
+  - `replay_clicked`, `share_clicked`, `festival_link_clicked`,
+  - `score_saved`, `avatar_uploaded`,
+  - `audio_start_failed`, `score_save_failed`, `avatar_upload_failed`.
+- Ajout d'un fichier SQL de consultation organisateur : `supabase/analytics_queries.sql` (non migration).
+
+Migration creee :
+
+- `supabase/migrations/20260716235900_private_analytics.sql`
+
+Fichiers crees :
+
+- `supabase/migrations/20260716235900_private_analytics.sql`
+- `supabase/analytics_queries.sql`
+- `src/services/analyticsService.ts`
+
+Fichiers modifies :
+
+- `src/App.tsx`
+- `src/components/StartScreen.tsx`
+- `src/components/GameScreen.tsx`
+- `src/components/ResultScreen.tsx`
+- `src/components/AvatarEditor.tsx`
+- `src/game/RhythmScene.ts`
+- `src/services/audioService.ts`
+- `src/services/scoreService.ts`
+- `src/types/game.ts`
+- `supabase-schema.sql`
+
+Resultat du build :
+
+- `npm run build` reussi (TypeScript + Vite OK).
+
+Statistiques analytics :
+
+- Consultation uniquement via SQL Editor Supabase (pas de page admin dans l'app).
+
+Tests manuels restants :
+
+- TEST A : verifier qu'une lecture directe des tables analytics est refusee avec la cle publique.
+- TEST B : verifier qu'une session est creee une seule fois au debut reel d'une partie.
+- TEST C : verifier les updates de progression (~30s, section, page cachee) et monotonicite des valeurs.
+- TEST D : verifier la completion (ended_at, completed, score/accuracy, compteurs).
+- TEST E : verifier la detection des abandons (`completed=false` + `started_at < now()-5 min`).
+- TEST F : verifier l'absence de double evenement pour un meme clic important.
+- TEST G : verifier qu'il n'y a aucun appel reseau par clic gameplay/target/frame.
+- TEST H : simuler une panne Supabase analytics et confirmer que le jeu reste jouable.
+- TEST I : executer `supabase/analytics_queries.sql` dans le SQL Editor et verifier les indicateurs.
+
 - Lancer npm run dev et jouer une partie complète.
 - Vérifier le compte à rebours.
 - Vérifier la synchronisation audio/beatmap.
@@ -898,6 +972,185 @@ Validation manuelle requise :
 Prochaine action :
 
 Tester manuellement dans le navigateur, corriger les éventuels problèmes, puis déployer.
+
+### 2026-07-16 23:59 — Audit analytics et correctifs cibles
+
+Realise :
+
+- Audit ligne par ligne des fichiers analytics SQL et frontend.
+- Correction GameScreen pour eviter toute creation de session dupliquee pendant une meme partie :
+  - ajout d'une garde `sessionStartingRef`,
+  - creation de session declenchee au demarrage effectif de la partie (dans `tryStart`, apres verification de la duree gameplay),
+  - conservation de la logique non bloquante.
+- Correction GameScreen pour la progression de section :
+  - suppression de la borne codee en dur `6`,
+  - calcul de la section max via `SECTION_TRANSITIONS.length + 1`,
+  - mapping section `id -> niveau` pour eviter les derives sur les updates periodiques.
+- Correction GameScreen cleanup :
+  - timer interne de relance `tryStart` reference et nettoye au demontage,
+  - prevention d'un demarrage tardif apres changement d'ecran.
+- Correction RhythmScene pour les compteurs d'apparition speciale :
+  - les evenements speciaux qui tombent pendant une transition (input lock) sont ignores,
+  - ils ne sont donc ni affiches ni comptes dans `trapsDisplayed` / `bonusesDisplayed`.
+- Correction analytics_queries :
+  - ajout d'une requete explicite `unique_visitors_entered` (visiteurs uniques sur `welcome_enter_clicked`).
+
+Fichiers modifies :
+
+- `src/components/GameScreen.tsx`
+- `src/game/RhythmScene.ts`
+- `supabase/analytics_queries.sql`
+
+Resultat du build :
+
+- `npm run build` reussi (TypeScript + Vite OK).
+
+Tests manuels restants (priorite analytics) :
+
+- Verifier l'absence de doubles sessions en mode developpement (StrictMode).
+- Verifier qu'aucun objet special n'est compte lorsqu'une transition de section est active.
+- Rejouer les tests A a I deja listes dans la section analytics precedente.
+
+### 2026-07-16 23:59 — Interface analytics protegee par mot de passe
+
+Realise :
+
+- Ajout d'un ecran frontend de lecture analytics privees avec mot de passe.
+- Protection d'acces via la variable `.env` `MPD_ANALYTICS` (comparaison cote client).
+- Verrouillage session navigateur via `sessionStorage` (deverrouillage temporaire jusqu'au verrouillage manuel/reload session).
+- Ajout d'un bouton d'acces `ANALYTICS PRIVEES` depuis StartScreen.
+- Ajout d'un service frontend dedie pour charger les donnees analytics via RPC.
+- Ajout d'une migration corrective SQL avec RPC de lecture agregee pour alimenter le dashboard sans lecture directe des tables.
+- Les tables analytics restent privees: aucune lecture directe exposee, consultation uniquement par RPC `security definer` avec grants limites a `authenticated`.
+
+Migration creee :
+
+- `supabase/migrations/20260717001500_analytics_dashboard_rpc.sql`
+
+Fichiers crees :
+
+- `src/components/AnalyticsScreen.tsx`
+- `src/services/analyticsDashboardService.ts`
+- `supabase/migrations/20260717001500_analytics_dashboard_rpc.sql`
+
+Fichiers modifies :
+
+- `src/App.tsx`
+- `src/components/StartScreen.tsx`
+- `src/types/game.ts`
+- `src/vite-env.d.ts`
+- `src/styles.css`
+- `vite.config.ts`
+
+Resultat du build :
+
+- `npm run build` reussi (TypeScript + Vite OK).
+
+Validation manuelle requise :
+
+- Definir `MPD_ANALYTICS` dans `.env`, redemarrer le front, verifier l'acces protege.
+- Appliquer la migration RPC analytics dashboard sur Supabase.
+- Tester un mot de passe incorrect (acces refuse) puis correct (acces autorise).
+- Verifier le chargement des KPIs depuis les RPC dashboard.
+
+### 2026-07-16 23:59 — Refonte UI de la page analytics
+
+Realise :
+
+- Amelioration visuelle complete de la page analytics (sans modifier la logique data).
+- Ajout d'un hero de KPIs principaux (visiteurs uniques, completion, temps total joue).
+- Amelioration de la lisibilite des blocs : cards plus contrastees, hierarchie typographique renforcee, listes en format label/valeur.
+- Ecran de verrouillage analytics rendu plus explicite (badge acces restreint).
+- Ajout d'un meta-indicateur de derniere mise a jour sur le dashboard.
+- Responsive mobile renforce pour actions, cartes KPI et grilles.
+
+Fichiers modifies :
+
+- `src/components/AnalyticsScreen.tsx`
+- `src/styles.css`
+
+Resultat du build :
+
+- `npm run build` reussi (TypeScript + Vite OK).
+
+### 2026-07-16 23:59 — Page A propos du projet + polishing UI analytics
+
+Realise :
+
+- Ajout d'une page plein ecran `A propos du projet` dans le style carnet d expedition vintage.
+- Creation d'un fichier de configuration centralise `src/config/projectInfo.ts` pour toutes les informations modifiables.
+- Aucune coordonnee inventee: les champs personnels sont vides par defaut et commentes `A renseigner par le proprietaire du projet.`
+- Les sections de contact/identite/festival se masquent automatiquement si les donnees sont vides.
+- Navigation ajoutee : StartScreen -> AboutScreen -> StartScreen via `onBack` (navigation React uniquement).
+- Ajout d'un bouton secondaire `A PROPOS DU PROJET` sur StartScreen (tactile, discret).
+- Polishing visuel de la page analytics pour un rendu plus production (panneau mieux cadre, contraste et hierarchie renforces, lisibilite mobile).
+- Aucune modification gameplay.
+- Aucune modification Supabase/RPC/tables analytics.
+- Aucune modification des flux audio/anonyme/score/classement.
+
+Fichiers crees :
+
+- `src/config/projectInfo.ts`
+- `src/components/AboutScreen.tsx`
+
+Fichiers modifies :
+
+- `src/App.tsx`
+- `src/types/game.ts`
+- `src/components/StartScreen.tsx`
+- `src/styles.css`
+- `PROJECT_MEMORY.md`
+
+Resultat du build :
+
+- `npm run build` reussi (TypeScript + Vite OK).
+
+### 2026-07-16 23:59 — Analytics: compteurs partages et festival explicites
+
+Realise :
+
+- Ajout d'un compteur explicite `Clics partage du jeu` dans la page analytics (base sur `share_clicked`).
+- Ajout d'un compteur explicite `Clics rejoindre festival` dans la page analytics (base sur `festival_link_clicked`).
+- Les boutons QR de partage du jeu alimentent maintenant `share_clicked` depuis :
+  - WelcomeScreen,
+  - StartScreen,
+  - ResultScreen.
+- Aucun nouvel evenement analytics cree (liste SQL existante conservee).
+
+Fichiers modifies :
+
+- `src/components/AnalyticsScreen.tsx`
+- `src/components/WelcomeScreen.tsx`
+- `src/components/StartScreen.tsx`
+- `src/components/ResultScreen.tsx`
+
+Resultat du build :
+
+- `npm run build` reussi (TypeScript + Vite OK).
+
+### 2026-07-16 23:59 — Analytics: visiteurs uniques pour partage et festival
+
+Realise :
+
+- Ajout des indicateurs `visiteurs uniques` pour :
+  - partage du jeu (`unique_share_visitors`),
+  - clic rejoindre festival (`unique_festival_visitors`).
+- Les deux metriques sont exposees via `get_heinz_fest_analytics_overview()` (distinct `user_id` cote SQL).
+- Affichage ajoute dans l'UI analytics (hero + bloc vue globale).
+
+Migration corrective creee :
+
+- `supabase/migrations/20260717005000_unique_visitors_share_festival.sql`
+
+Fichiers modifies :
+
+- `src/services/analyticsDashboardService.ts`
+- `src/components/AnalyticsScreen.tsx`
+- `PROJECT_MEMORY.md`
+
+Resultat du build :
+
+- `npm run build` reussi (TypeScript + Vite OK).
 
 ### 2026-07-16 15:30 — Correction des 4 bugs critiques
 

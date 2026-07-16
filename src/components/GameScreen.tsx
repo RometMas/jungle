@@ -1,14 +1,22 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { createGame, destroyGame } from '../game/Game';
-import { generateBeatmap, BeatTarget } from '../game/beatmap';
+import { generateBeatmap, BeatTarget, SECTION_TRANSITIONS } from '../game/beatmap';
 import {
   playGameplayMusic,
   stopGameplayMusic,
   getGameplayDurationMs,
+  getGameplayTimeMs,
+  seekGameplayByMs,
   stopWaitingMusic,
   stopVictoryMusic,
   playWaitingMusic,
 } from '../services/audioService';
+import {
+  completeGameSession,
+  startGameSession,
+  trackAnalyticsEvent,
+  updateGameSessionProgress,
+} from '../services/analyticsService';
 import {
   on,
   offAll,
@@ -23,6 +31,7 @@ import {
   SectionPayload,
 } from '../game/gameEvents';
 import { GameResults, Judgment, JUDGMENT_COLORS } from '../types/game';
+import { AudioSpectrum } from './AudioSpectrum';
 
 interface Props {
   onGameOver: (results: GameResults) => void;
@@ -32,6 +41,9 @@ interface Props {
 type GamePhase = 'tutorial' | 'countdown' | 'playing';
 
 export function GameScreen({ onGameOver, onHome }: Props) {
+  const isLocalhost =
+    typeof window !== 'undefined'
+    && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
   const containerRef = useRef<HTMLDivElement>(null);
   const gameRef = useRef<Phaser.Game | null>(null);
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
@@ -48,9 +60,51 @@ export function GameScreen({ onGameOver, onHome }: Props) {
   const tutorialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const analyticsProgressTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const startRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownStartedRef = useRef(false);
+  const sessionStartingRef = useRef(false);
+  const sessionIdRef = useRef<number | null>(null);
+  const sessionCompletedRef = useRef(false);
+  const lastSectionReachedRef = useRef(1);
+  const maxSectionReached = SECTION_TRANSITIONS.length + 1;
+
+  const sectionLevelById = useRef<Record<string, number>>(
+    SECTION_TRANSITIONS.reduce<Record<string, number>>((acc, transition, index) => {
+      acc[transition.id] = index + 2;
+      return acc;
+    }, {})
+  );
+
+  function flushAnalyticsProgress(force: boolean = false): void {
+    const sessionId = sessionIdRef.current;
+    if (!sessionId || sessionCompletedRef.current) {
+      return;
+    }
+
+    const durationMs = Math.max(0, Math.round(getGameplayTimeMs()));
+    if (!force && durationMs <= 0) {
+      return;
+    }
+
+    void updateGameSessionProgress(
+      sessionId,
+      durationMs,
+      lastSectionReachedRef.current
+    );
+  }
+
+  function clearAnalyticsProgressTimer(): void {
+    if (analyticsProgressTimerRef.current) {
+      clearInterval(analyticsProgressTimerRef.current);
+      analyticsProgressTimerRef.current = null;
+    }
+  }
 
   function cleanup() {
+    flushAnalyticsProgress(true);
+    clearAnalyticsProgressTimer();
+
     if (tutorialTimerRef.current) {
       clearTimeout(tutorialTimerRef.current);
       tutorialTimerRef.current = null;
@@ -67,6 +121,10 @@ export function GameScreen({ onGameOver, onHome }: Props) {
       clearTimeout(flashTimerRef.current);
       flashTimerRef.current = null;
     }
+    if (startRetryTimerRef.current) {
+      clearTimeout(startRetryTimerRef.current);
+      startRetryTimerRef.current = null;
+    }
 
     resizeObserverRef.current?.disconnect();
     resizeObserverRef.current = null;
@@ -78,6 +136,10 @@ export function GameScreen({ onGameOver, onHome }: Props) {
     destroyGame();
 
     gameRef.current = null;
+    sessionStartingRef.current = false;
+    sessionIdRef.current = null;
+    sessionCompletedRef.current = false;
+    lastSectionReachedRef.current = 1;
   }
 
   useEffect(() => {
@@ -85,6 +147,10 @@ export function GameScreen({ onGameOver, onHome }: Props) {
     stopWaitingMusic();
     stopVictoryMusic();
     countdownStartedRef.current = false;
+    sessionStartingRef.current = false;
+    sessionIdRef.current = null;
+    sessionCompletedRef.current = false;
+    lastSectionReachedRef.current = 1;
     setPhase('tutorial');
     setCountdown(3);
     setScore(0);
@@ -97,7 +163,7 @@ export function GameScreen({ onGameOver, onHome }: Props) {
     void playWaitingMusic();
 
     tutorialTimerRef.current = setTimeout(() => {
-      startCountdown();
+      startCountdown('auto');
     }, 5000);
 
     return () => {
@@ -105,9 +171,42 @@ export function GameScreen({ onGameOver, onHome }: Props) {
     };
   }, []);
 
-  function startCountdown() {
+  useEffect(() => {
+    if (!isLocalhost) {
+      return;
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (phase !== 'playing') {
+        return;
+      }
+
+      if (event.key === 'ArrowRight') {
+        event.preventDefault();
+        seekGameplayByMs(5000);
+      }
+
+      if (event.key === 'ArrowLeft') {
+        event.preventDefault();
+        seekGameplayByMs(-5000);
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isLocalhost, phase]);
+
+  function startCountdown(source: 'manual' | 'auto') {
     if (countdownStartedRef.current) {
       return;
+    }
+
+    if (source === 'manual') {
+      void trackAnalyticsEvent('tutorial_skipped');
+    } else {
+      void trackAnalyticsEvent('tutorial_completed');
     }
 
     countdownStartedRef.current = true;
@@ -141,15 +240,50 @@ export function GameScreen({ onGameOver, onHome }: Props) {
   }
 
   function startGame() {
+    if (sessionStartingRef.current || sessionIdRef.current) {
+      return;
+    }
+
+    sessionStartingRef.current = true;
+    sessionIdRef.current = null;
+    sessionCompletedRef.current = false;
+    lastSectionReachedRef.current = 1;
+
+    clearAnalyticsProgressTimer();
+    analyticsProgressTimerRef.current = setInterval(() => {
+      flushAnalyticsProgress(false);
+    }, 30000);
+
     const tryStart = () => {
       const durationMs = getGameplayDurationMs();
       if (durationMs <= 0 || isNaN(durationMs)) {
-        setTimeout(tryStart, 100);
+        if (startRetryTimerRef.current) {
+          clearTimeout(startRetryTimerRef.current);
+        }
+        startRetryTimerRef.current = setTimeout(tryStart, 100);
         return;
       }
 
+      if (startRetryTimerRef.current) {
+        clearTimeout(startRetryTimerRef.current);
+        startRetryTimerRef.current = null;
+      }
+
       beatmapRef.current = generateBeatmap(durationMs);
-      playGameplayMusic();
+
+      void startGameSession()
+        .then((sessionId) => {
+          sessionIdRef.current = sessionId;
+        })
+        .finally(() => {
+          sessionStartingRef.current = false;
+        });
+
+      void playGameplayMusic().then((started) => {
+        if (!started) {
+          void trackAnalyticsEvent('audio_start_failed', sessionIdRef.current);
+        }
+      });
 
       const container = containerRef.current;
       if (container) {
@@ -188,6 +322,14 @@ export function GameScreen({ onGameOver, onHome }: Props) {
       }) as any);
 
       on(EVT_SECTION, ((data: SectionPayload) => {
+        const sectionLevel = sectionLevelById.current[data.id] ?? lastSectionReachedRef.current;
+        lastSectionReachedRef.current = Math.min(
+          maxSectionReached,
+          Math.max(lastSectionReachedRef.current, sectionLevel)
+        );
+
+        flushAnalyticsProgress(true);
+
         if (sectionTimerRef.current) {
           clearTimeout(sectionTimerRef.current);
         }
@@ -213,12 +355,49 @@ export function GameScreen({ onGameOver, onHome }: Props) {
 
       on(EVT_GAME_OVER, ((results: GameResults) => {
         stopGameplayMusic();
+
+        const sessionId = sessionIdRef.current;
+        if (sessionId && !sessionCompletedRef.current) {
+          sessionCompletedRef.current = true;
+          clearAnalyticsProgressTimer();
+          void completeGameSession(sessionId, {
+            durationMs: results.analyticsSummary.durationMs,
+            lastSectionReached: results.analyticsSummary.lastSectionReached,
+            score: results.score,
+            accuracy: results.accuracy,
+            maxCombo: results.maxCombo,
+            perfectCount: results.analyticsSummary.perfectCount,
+            superCount: results.analyticsSummary.superCount,
+            goodCount: results.analyticsSummary.goodCount,
+            missCount: results.analyticsSummary.missCount,
+            gameplayClicks: results.analyticsSummary.gameplayClicks,
+            emptyClicks: results.analyticsSummary.emptyClicks,
+            trapsDisplayed: results.analyticsSummary.trapsDisplayed,
+            trapsClicked: results.analyticsSummary.trapsClicked,
+            bonusesDisplayed: results.analyticsSummary.bonusesDisplayed,
+            bonusesCaught: results.analyticsSummary.bonusesCaught,
+          });
+        }
+
         onGameOver(results);
       }) as any);
     };
 
     tryStart();
   }
+
+  useEffect(() => {
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        flushAnalyticsProgress(true);
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, []);
 
   return (
     <div className="screen game-screen">
@@ -244,7 +423,7 @@ export function GameScreen({ onGameOver, onHome }: Props) {
             <button
               type="button"
               className="tutorial-start-button expedition-button-primary"
-              onClick={startCountdown}
+              onClick={() => startCountdown('manual')}
             >
               MISSION COMPRISE
             </button>
@@ -322,6 +501,7 @@ export function GameScreen({ onGameOver, onHome }: Props) {
           </div>
         </div>
       )}
+      <AudioSpectrum active={phase === 'playing'} />
     </div>
   );
 }

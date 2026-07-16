@@ -11,7 +11,7 @@ export const FRUIT_EMOJI = TARGET_EMOJI;
 
 export const FRUIT_TYPES: TargetType[] = ['banana', 'coconut', 'pineapple', 'mango'];
 
-export type GameScreen = 'welcome' | 'start' | 'countdown' | 'playing' | 'result' | 'leaderboard';
+export type GameScreen = 'welcome' | 'start' | 'countdown' | 'playing' | 'result' | 'leaderboard' | 'analytics' | 'about';
 
 export type Judgment = 'PARFAIT' | 'SUPER' | 'BIEN' | 'RATE';
 
@@ -61,4 +61,20 @@ export interface GameResults {
   accuracy: number;
   collectedByType: Record<TargetType, number>;
   relicCount: number;
+  analyticsSummary: GameAnalyticsSummary;
+}
+
+export interface GameAnalyticsSummary {
+  perfectCount: number;
+  superCount: number;
+  goodCount: number;
+  missCount: number;
+  gameplayClicks: number;
+  emptyClicks: number;
+  trapsDisplayed: number;
+  trapsClicked: number;
+  bonusesDisplayed: number;
+  bonusesCaught: number;
+  lastSectionReached: number;
+  durationMs: number;
 }

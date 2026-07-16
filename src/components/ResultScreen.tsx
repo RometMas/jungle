@@ -6,6 +6,7 @@ import {
   saveMyBestScore,
   toPlayerServiceError,
 } from '../services/playerService';
+import { trackAnalyticsEvent } from '../services/analyticsService';
 import { PlayerProfile } from '../types/player';
 import { AvatarEditor } from './AvatarEditor';
 import { QrShareModal } from './QrShareModal';
@@ -18,6 +19,7 @@ interface Props {
   results: GameResults;
   onReplay: () => void;
   onHome: () => void;
+  onLeaderboard: () => void;
 }
 
 function getFestivalCountdown() {
@@ -53,7 +55,7 @@ function formatDateFr(date: string | null): string {
   return new Date(date).toLocaleString('fr-FR');
 }
 
-export function ResultScreen({ results, onReplay, onHome }: Props) {
+export function ResultScreen({ results, onReplay, onHome, onLeaderboard }: Props) {
   const gameUrl = window.location.origin;
   const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [loadingProfile, setLoadingProfile] = useState(true);
@@ -68,6 +70,7 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
   const [copied, setCopied] = useState(false);
   const [countdown, setCountdown] = useState(getFestivalCountdown());
   const [isQrOpen, setIsQrOpen] = useState(false);
+  const [reportSavedForRun, setReportSavedForRun] = useState(false);
 
   const totalCollected = useMemo(
     () =>
@@ -77,6 +80,8 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
       + results.collectedByType.mango,
     [results]
   );
+
+  const hasExistingPseudo = Boolean(profile?.pseudo?.trim());
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -134,9 +139,20 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
       setNewPseudo(updatedProfile.pseudo);
       setEditingPseudo(false);
       setShowAvatarOnboarding(isFirstProfileSave);
+      setReportSavedForRun(true);
       setFeedback('Rapport enregistré.');
+      void trackAnalyticsEvent('score_saved');
     } catch (error) {
-      setErrorMessage(toPlayerServiceError(error).message);
+      setReportSavedForRun(false);
+      const serviceError = toPlayerServiceError(error);
+      setErrorMessage(serviceError.message);
+      if (
+        serviceError.code === 'UNKNOWN_ERROR'
+        || serviceError.code === 'AUTH_REQUIRED'
+        || serviceError.code === 'ANONYMOUS_AUTH_DISABLED'
+      ) {
+        void trackAnalyticsEvent('score_save_failed');
+      }
     } finally {
       setSavingScore(false);
     }
@@ -162,6 +178,8 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
   };
 
   const handleShare = async () => {
+    void trackAnalyticsEvent('share_clicked');
+
     const shareData = {
       title: 'Heinz Fest - À LA CONQUÊTE DE LA JUNGLE',
       text: `J'ai obtenu ${results.score} points avec ${results.accuracy}% de précision et un combo de ${results.maxCombo} ! Arriveras-tu à me battre ? Joue ici: ${gameUrl}`,
@@ -187,11 +205,23 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
   };
 
   const handleOpenQrCode = () => {
+    void trackAnalyticsEvent('share_clicked');
     setIsQrOpen(true);
   };
 
   const handleFestival = () => {
+    void trackAnalyticsEvent('festival_link_clicked');
     window.open(FESTIVAL_TICKETING_URL, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleReplayClick = () => {
+    void trackAnalyticsEvent('replay_clicked');
+    onReplay();
+  };
+
+  const handleOpenLeaderboard = () => {
+    void trackAnalyticsEvent('leaderboard_viewed');
+    onLeaderboard();
   };
 
   return (
@@ -218,6 +248,20 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
             </div>
           </div>
         </div>
+
+        {hasExistingPseudo && (
+          <button
+            className="btn-save result-top-save-button expedition-button-primary"
+            onClick={reportSavedForRun ? handleOpenLeaderboard : handleSaveScore}
+            disabled={savingScore || changingPseudo || loadingProfile}
+          >
+            {savingScore
+              ? '...'
+              : reportSavedForRun
+                ? 'REGISTRE DES EXPLORATEURS'
+                : 'VALIDER MON RAPPORT'}
+          </button>
+        )}
 
         <div className="result-countdown">
           <div className="result-countdown-title">LE HEINZ FEST APPROCHE</div>
@@ -303,6 +347,12 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
                 disabled={savingScore || changingPseudo}
                 onFeedback={setFeedback}
                 onError={setErrorMessage}
+                onUploadSuccess={() => {
+                  void trackAnalyticsEvent('avatar_uploaded');
+                }}
+                onUploadError={() => {
+                  void trackAnalyticsEvent('avatar_upload_failed');
+                }}
             />
 
             {showAvatarOnboarding && (
@@ -312,13 +362,6 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
                   Cette image sera visible publiquement dans le classement.
                 </div>
                 <div className="result-profile-note">L'avatar n'est pas obligatoire.</div>
-                <button
-                  type="button"
-                  className="btn-home expedition-button-secondary"
-                  onClick={() => setShowAvatarOnboarding(false)}
-                >
-                  PASSER POUR LE MOMENT
-                </button>
               </div>
             )}
 
@@ -372,10 +415,14 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
 
             <button
               className="btn-save expedition-button-primary"
-              onClick={handleSaveScore}
+              onClick={reportSavedForRun ? handleOpenLeaderboard : handleSaveScore}
               disabled={savingScore}
             >
-              {savingScore ? '...' : 'VALIDER MON RAPPORT'}
+              {savingScore
+                ? '...'
+                : reportSavedForRun
+                  ? 'REGISTRE DES EXPLORATEURS'
+                  : 'VALIDER MON RAPPORT'}
             </button>
           </div>
         ) : (
@@ -408,7 +455,7 @@ export function ResultScreen({ results, onReplay, onHome }: Props) {
         {feedback && <div className="result-feedback">{feedback}</div>}
 
         <div className="result-buttons">
-          <button className="btn-replay expedition-button-primary" onClick={onReplay}>
+          <button className="btn-replay expedition-button-primary" onClick={handleReplayClick}>
             NOUVELLE EXPÉDITION
           </button>
           <button className="btn-home expedition-button-secondary" onClick={onHome}>
