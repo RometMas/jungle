@@ -12,6 +12,7 @@ import {
   playVictoryMusic,
   preloadAllAudio,
 } from './services/audioService';
+import { ensureAnonymousSession } from './services/authService';
 import { offAll } from './game/gameEvents';
 import { destroyGame } from './game/Game';
 
@@ -22,11 +23,19 @@ export default function App() {
   // Preload all audio without playing
   useEffect(() => {
     preloadAllAudio();
+
+    void ensureAnonymousSession().catch(() => {
+      // L'erreur est deja geree et loggee une seule fois dans authService.
+    });
   }, []);
 
   const handleEnter = useCallback(() => {
     void playWaitingMusic();
     setScreen('start');
+
+    void ensureAnonymousSession().catch(() => {
+      // L'erreur est deja geree et loggee une seule fois dans authService.
+    });
   }, []);
 
   const handlePlay = useCallback(() => {

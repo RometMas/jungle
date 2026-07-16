@@ -59,4 +59,6 @@ export interface GameResults {
   maxCombo: number;
   totalTargets: number;
   accuracy: number;
+  collectedByType: Record<TargetType, number>;
+  relicCount: number;
 }

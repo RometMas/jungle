@@ -33,6 +33,7 @@ export const EVT_SCORE = 'score';
 export const EVT_GAME_OVER = 'gameover';
 export const EVT_PROGRESS = 'progress';
 export const EVT_SECTION = 'section';
+export const EVT_FLASH = 'flash';
 
 export type SectionAnimation =
   | 'monkey'
@@ -69,4 +70,13 @@ export interface SectionPayload {
   emoji: string;
   animation: SectionAnimation;
   durationMs: number;
+}
+
+export interface FlashPayload {
+  id: string;
+  text: string;
+  durationMs: number;
+  xPercent: number;
+  yPercent: number;
+  rotationDeg: number;
 }

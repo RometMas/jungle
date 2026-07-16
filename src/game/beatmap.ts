@@ -5,7 +5,7 @@ import {
 } from '../types/game';
 
 import { SAFE_POSITIONS } from './positions';
-import { SectionPayload } from './gameEvents';
+import { FlashPayload, SectionPayload } from './gameEvents';
 
 export type SpecialTargetKind =
   | 'rotten'
@@ -34,6 +34,11 @@ export interface BeatTarget {
 
 export interface TimedSectionTransition
   extends SectionPayload {
+  timeMs: number;
+}
+
+export interface TimedFlashMessage
+  extends FlashPayload {
   timeMs: number;
 }
 
@@ -97,6 +102,137 @@ export const SECTION_TRANSITIONS: TimedSectionTransition[] = [
     subtitle: 'TOUT DONNER • Le temple est juste devant toi',
     emoji: '🍌🥥🍍🥭',
     animation: 'burst',
+  },
+];
+
+// Messages flash manuels synchronises au rythme.
+// Parametrage: timeMs (moment), durationMs, position (x/y en %), rotationDeg.
+export const FLASH_MESSAGES: TimedFlashMessage[] = [
+  {
+    id: 'flash-heinz-fest-01',
+    timeMs: snapToRhythm(51800),
+    text: 'HEINZ FEST !',
+    durationMs: 2000,
+    xPercent: 34,
+    yPercent: 16,
+    rotationDeg: -7,
+  },
+  {
+    id: 'flash-heinz-fest-02',
+    timeMs: snapToRhythm(54150),
+    text: 'HEINZ FEST !',
+    durationMs: 2000,
+    xPercent: 72,
+    yPercent: 78,
+    rotationDeg: 6,
+  },
+  {
+    id: 'flash-tous-ensemble',
+    timeMs: snapToRhythm(56700),
+    text: 'TOUS ENSEMBLE !',
+    durationMs: 2500,
+    xPercent: 48,
+    yPercent: 14,
+    rotationDeg: -4,
+  },
+  {
+    id: 'flash-nous-01',
+    timeMs: snapToRhythm(81880),
+    text: 'NOUS !',
+    durationMs: 2000,
+    xPercent: 28,
+    yPercent: 82,
+    rotationDeg: 8,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(84350),
+    text: 'NOUS !',
+    durationMs: 2000,
+    xPercent: 76,
+    yPercent: 18,
+    rotationDeg: 5,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(103050),
+    text: 'REVEIL LA JUNGLE !',
+    durationMs: 2500,
+    xPercent: 52,
+    yPercent: 76,
+    rotationDeg: -6,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(112650),
+    text: 'HEINZ FEST !',
+    durationMs: 2000,
+    xPercent: 32,
+    yPercent: 20,
+    rotationDeg: 7,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(122250),
+    text: 'FAIS RUGIR LA JUNGLE !',
+    durationMs: 2500,
+    xPercent: 64,
+    yPercent: 80,
+    rotationDeg: -5,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(146500),
+    text: 'REVEIL LA JUNGLE !',
+    durationMs: 2500,
+    xPercent: 42,
+    yPercent: 15,
+    rotationDeg: 6,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(156200),
+    text: 'HEINZ FEST !',
+    durationMs: 2000,
+    xPercent: 78,
+    yPercent: 77,
+    rotationDeg: -8,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(159200),
+    text: 'HEINZ FEST !',
+    durationMs: 2000,
+    xPercent: 40,
+    yPercent: 17,
+    rotationDeg: -5,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(161150),
+    text: 'HEINZ !',
+    durationMs: 2000,
+    xPercent: 58,
+    yPercent: 83,
+    rotationDeg: 7,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(166150),
+    text: 'A LA CONQUETE !',
+    durationMs: 2500,
+    xPercent: 68,
+    yPercent: 16,
+    rotationDeg: 4,
+  },
+  {
+    id: 'flash-nous-02',
+    timeMs: snapToRhythm(170700),
+    text: 'DE LA JUNGLE !',
+    durationMs: 2500,
+    xPercent: 36,
+    yPercent: 79,
+    rotationDeg: -7,
   },
 ];
 

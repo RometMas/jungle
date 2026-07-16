@@ -1,19 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { fetchLeaderboard } from '../services/scoreService';
+import { fetchLeaderboard, LeaderboardEntry } from '../services/scoreService';
 
 interface Props {
   onBack: () => void;
 }
 
-interface Row {
-  pseudo: string;
-  score: number;
-  accuracy: number;
-  max_combo: number;
-}
-
 export function Leaderboard({ onBack }: Props) {
-  const [rows, setRows] = useState<Row[]>([]);
+  const [rows, setRows] = useState<LeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -35,6 +28,7 @@ export function Leaderboard({ onBack }: Props) {
         ) : (
           <div className="leaderboard-table">
             <div className="lb-header">
+              <span className="lb-avatar">Avatar</span>
               <span className="lb-rank">#</span>
               <span className="lb-name">Pseudo</span>
               <span className="lb-score">Score</span>
@@ -43,11 +37,24 @@ export function Leaderboard({ onBack }: Props) {
             </div>
             {rows.map((row, i) => (
               <div className="lb-row" key={i}>
+                <span className="lb-avatar">
+                  {row.avatarUrl ? (
+                    <img
+                      src={row.avatarUrl}
+                      alt={`Avatar de ${row.pseudo}`}
+                      className="leaderboard-avatar-image"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ) : (
+                    <span className="player-avatar-fallback leaderboard-avatar-fallback" aria-hidden="true">🧭</span>
+                  )}
+                </span>
                 <span className="lb-rank">{i + 1}</span>
                 <span className="lb-name">{row.pseudo}</span>
                 <span className="lb-score">{row.score.toLocaleString()}</span>
                 <span className="lb-acc">{row.accuracy.toFixed(1)}%</span>
-                <span className="lb-combo">{row.max_combo}x</span>
+                <span className="lb-combo">{row.maxCombo}x</span>
               </div>
             ))}
           </div>

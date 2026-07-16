@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { BeatTarget, SECTION_TRANSITIONS, SpecialTargetEvent, generateSpecialTargetEvents } from './beatmap';
+import { BeatTarget, FLASH_MESSAGES, SECTION_TRANSITIONS, SpecialTargetEvent, generateSpecialTargetEvents } from './beatmap';
 import {
   Judgment,
   getJudgment,
@@ -20,10 +20,13 @@ import {
   EVT_GAME_OVER,
   EVT_PROGRESS,
   EVT_SECTION,
+  EVT_FLASH,
+  FlashPayload,
   JudgmentPayload,
   ScorePayload,
   SectionPayload,
 } from './gameEvents';
+import { SAFE_POSITIONS } from './positions';
 
 interface ActiveTarget {
   beatTarget: BeatTarget;
@@ -50,6 +53,8 @@ interface ActiveSpecialTarget {
   mainText: Phaser.GameObjects.Text;
   decorationText?: Phaser.GameObjects.Text;
   background: Phaser.GameObjects.Arc;
+  approachCircle?: Phaser.GameObjects.Arc;
+  baseRadius: number;
   hitRadius: number;
   processed: boolean;
   bonusMotion?: BonusMotion;
@@ -64,6 +69,15 @@ interface BonusMotion {
   speedJitter: number;
 }
 
+function createCollectedCounters(): Record<TargetType, number> {
+  return {
+    banana: 0,
+    coconut: 0,
+    pineapple: 0,
+    mango: 0,
+  };
+}
+
 export class RhythmScene extends Phaser.Scene {
   private activeTargets: ActiveTarget[] = [];
   private floatingTexts: FloatingText[] = [];
@@ -74,6 +88,8 @@ export class RhythmScene extends Phaser.Scene {
   private superCount = 0;
   private goodCount = 0;
   private missCount = 0;
+  private collectedByType: Record<TargetType, number> = createCollectedCounters();
+  private relicCount = 0;
   private beatmap: BeatTarget[] = [];
   private beatmapIndex = 0;
   private gameActive = false;
@@ -82,6 +98,7 @@ export class RhythmScene extends Phaser.Scene {
   private progressFill!: Phaser.GameObjects.Rectangle;
   private totalTargets = 0;
   private sectionTransitionIndex = 0;
+  private flashMessageIndex = 0;
   private inputLockedUntilMs = 0;
   private specialEvents: SpecialTargetEvent[] = [];
   private specialEventIndex = 0;
@@ -104,11 +121,14 @@ export class RhythmScene extends Phaser.Scene {
     this.superCount = 0;
     this.goodCount = 0;
     this.missCount = 0;
+    this.collectedByType = createCollectedCounters();
+    this.relicCount = 0;
     this.activeTargets = [];
     this.floatingTexts = [];
     this.gameActive = true;
     this.totalTargets = this.beatmap.length;
     this.sectionTransitionIndex = 0;
+    this.flashMessageIndex = 0;
     this.inputLockedUntilMs = 0;
     this.specialEvents = generateSpecialTargetEvents(getGameplayDurationMs());
     this.specialEventIndex = 0;
@@ -306,6 +326,24 @@ export class RhythmScene extends Phaser.Scene {
       this.sectionTransitionIndex++;
     }
 
+    while (this.flashMessageIndex < FLASH_MESSAGES.length) {
+      const flash = FLASH_MESSAGES[this.flashMessageIndex];
+      if (currentTimeMs < flash.timeMs) {
+        break;
+      }
+
+      emit(EVT_FLASH, {
+        id: flash.id,
+        text: flash.text,
+        durationMs: flash.durationMs,
+        xPercent: flash.xPercent,
+        yPercent: flash.yPercent,
+        rotationDeg: flash.rotationDeg,
+      } as FlashPayload);
+
+      this.flashMessageIndex++;
+    }
+
     while (
       this.specialEventIndex < this.specialEvents.length
     ) {
@@ -384,6 +422,13 @@ export class RhythmScene extends Phaser.Scene {
     const expiredSpecialTargets: ActiveSpecialTarget[] = [];
     for (const specialTarget of this.activeSpecialTargets) {
       if (specialTarget.processed) continue;
+
+      if (specialTarget.event.kind === 'rotten' && specialTarget.approachCircle) {
+        const elapsed = Math.max(0, currentTimeMs - specialTarget.event.timeMs);
+        const progress = Phaser.Math.Clamp(elapsed / specialTarget.event.durationMs, 0, 1);
+        const currentRadius = Phaser.Math.Linear(specialTarget.baseRadius * 2, specialTarget.baseRadius, progress);
+        specialTarget.approachCircle.setRadius(currentRadius);
+      }
 
       if (specialTarget.event.kind === 'bonus') {
         const movingPosition = this.getSpecialTargetPosition(
@@ -622,6 +667,7 @@ export class RhythmScene extends Phaser.Scene {
       this.missCount++;
       this.combo = 0;
     } else {
+      this.collectedByType[at.beatTarget.type]++;
       if (judgment === 'PARFAIT') this.perfectCount++;
       else if (judgment === 'SUPER') this.superCount++;
       else if (judgment === 'BIEN') this.goodCount++;
@@ -660,8 +706,19 @@ export class RhythmScene extends Phaser.Scene {
 
     if (event.kind === 'rotten') {
       const radius = Phaser.Math.Clamp(Math.round(Math.min(this.scale.width, this.scale.height) * 0.062), 28, 56);
+      const spawnPosition = this.findValidRottenSpawnPosition(position.x, position.y, radius + 16);
+
+      // Si aucune place n'est libre, on annule ce contaminé pour éviter les superpositions.
+      if (!spawnPosition) {
+        return;
+      }
+
       const background = this.add.circle(0, 0, radius, 0x4a3024, 0.95);
       background.setStrokeStyle(3, 0x712e2a, 1);
+
+      const approachCircle = this.add.circle(0, 0, radius * 2);
+      approachCircle.setStrokeStyle(3, 0xd0aa67, 0.9);
+      approachCircle.setFillStyle(0x000000, 0);
 
       const mainText = this.add.text(0, 0, TARGET_EMOJI[event.fruitType as TargetType], {
         fontSize: `${Phaser.Math.Clamp(Math.round(Math.min(this.scale.width, this.scale.height) * 0.10), 38, 72)}px`,
@@ -673,12 +730,18 @@ export class RhythmScene extends Phaser.Scene {
       });
       decorationText.setOrigin(0.5);
 
-      const container = this.add.container(position.x, position.y, [background, decorationText, mainText]);
+      const innerContainer = this.add.container(0, 0, [background, decorationText, mainText]);
+
+      const container = this.add.container(
+        spawnPosition.x,
+        spawnPosition.y,
+        [approachCircle, innerContainer]
+      );
       container.setDepth(12);
       container.setSize(radius * 2, radius * 2);
 
       this.tweens.add({
-        targets: container,
+        targets: innerContainer,
         scaleX: 1.06,
         scaleY: 1.06,
         yoyo: true,
@@ -692,6 +755,8 @@ export class RhythmScene extends Phaser.Scene {
         mainText,
         decorationText,
         background,
+        approachCircle,
+        baseRadius: radius,
         hitRadius: radius + 16,
         processed: false,
       });
@@ -730,10 +795,71 @@ export class RhythmScene extends Phaser.Scene {
       mainText,
       decorationText,
       background,
+      baseRadius: bonusRadius,
       hitRadius: bonusRadius + 14,
       processed: false,
       bonusMotion,
     });
+  }
+
+  private findValidRottenSpawnPosition(
+    preferredX: number,
+    preferredY: number,
+    minDistance: number
+  ): { x: number; y: number } | null {
+    const width = Math.max(1, this.scale.width);
+    const height = Math.max(1, this.scale.height);
+
+    const candidates: Array<{ x: number; y: number }> = [
+      { x: preferredX, y: preferredY },
+      ...Object.values(SAFE_POSITIONS).map((position) => ({
+        x: (position.xPercent / 100) * width,
+        y: (position.yPercent / 100) * height,
+      })),
+    ];
+
+    for (const candidate of candidates) {
+      if (this.isRottenPositionClear(candidate.x, candidate.y, minDistance)) {
+        return candidate;
+      }
+    }
+
+    return null;
+  }
+
+  private isRottenPositionClear(
+    x: number,
+    y: number,
+    minDistance: number
+  ): boolean {
+    for (const target of this.activeTargets) {
+      if (target.processed) continue;
+
+      const distance = Phaser.Math.Distance.Between(x, y, target.x, target.y);
+      const requiredDistance = Math.max(minDistance, target.visualRadius + 22);
+      if (distance < requiredDistance) {
+        return false;
+      }
+    }
+
+    for (const specialTarget of this.activeSpecialTargets) {
+      if (specialTarget.processed) continue;
+      if (specialTarget.event.kind === 'rotten') continue;
+
+      const distance = Phaser.Math.Distance.Between(
+        x,
+        y,
+        specialTarget.container.x,
+        specialTarget.container.y
+      );
+
+      const requiredDistance = Math.max(minDistance, specialTarget.hitRadius + 18);
+      if (distance < requiredDistance) {
+        return false;
+      }
+    }
+
+    return true;
   }
 
   private createBonusMotion(event: SpecialTargetEvent): BonusMotion {
@@ -857,6 +983,7 @@ export class RhythmScene extends Phaser.Scene {
     target.processed = true;
 
     this.score += BONUS_TARGET_POINTS;
+    this.relicCount++;
 
     this.showFloatingText(target.container.x, target.container.y, 'RELIQUE TROUVÉE +500', '#d0aa67');
 
@@ -964,7 +1091,7 @@ export class RhythmScene extends Phaser.Scene {
       ? Math.round(((this.perfectCount * 1 + this.superCount * 0.75 + this.goodCount * 0.5) / total) * 10000) / 100
       : 0;
 
-    const results: any = {
+    const results = {
       score: this.score,
       perfectCount: this.perfectCount,
       superCount: this.superCount,
@@ -974,6 +1101,8 @@ export class RhythmScene extends Phaser.Scene {
       maxCombo: this.maxCombo,
       totalTargets: total,
       accuracy,
+      collectedByType: this.collectedByType,
+      relicCount: this.relicCount,
     };
 
     emit(EVT_GAME_OVER, results);

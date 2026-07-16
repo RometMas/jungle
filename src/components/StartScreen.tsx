@@ -1,5 +1,6 @@
-import React from 'react';
-import { playWaitingMusic } from '../services/audioService';
+import React, { useState } from 'react';
+import { stopWaitingMusic } from '../services/audioService';
+import { QrShareModal } from './QrShareModal';
 
 interface Props {
   onPlay: () => void;
@@ -7,9 +8,16 @@ interface Props {
 }
 
 export function StartScreen({ onPlay, onLeaderboard }: Props) {
+  const gameUrl = window.location.origin;
+  const [isQrOpen, setIsQrOpen] = useState(false);
+
   const handlePlay = () => {
-    playWaitingMusic();
+    stopWaitingMusic();
     onPlay();
+  };
+
+  const handleOpenQrCode = () => {
+    setIsQrOpen(true);
   };
 
   return (
@@ -18,17 +26,20 @@ export function StartScreen({ onPlay, onLeaderboard }: Props) {
       <div className="start-content expedition-card">
         <div className="logo-area">
           <div className="title-emoji">🧭 📷 🗺️ 🔦</div>
-          <h1 className="game-title">DOSSIER D'EXPEDITION</h1>
+          <h1 className="game-title">DOSSIER D'EXPÉDITION</h1>
           <h2 className="game-subtitle">HEINZ FEST #7</h2>
         </div>
         <p className="instructions">
-          Recupere l'equipement, evite les pieges et retrouve les reliques du temple.
+          Récupère l'équipement, évite les pièges et retrouve les reliques du temple.
         </p>
         <button className="btn-play expedition-button-primary" onClick={handlePlay}>
           LANCER LA MISSION
         </button>
         <button className="btn-leaderboard expedition-button-secondary" onClick={onLeaderboard}>
           REGISTRE DES EXPLORATEURS
+        </button>
+        <button className="btn-qr expedition-button-secondary" onClick={handleOpenQrCode}>
+          PARTAGER LE JEU (QR CODE)
         </button>
         <div className="fruits-preview">
           <span className="preview-fruit">🧭</span>
@@ -37,6 +48,12 @@ export function StartScreen({ onPlay, onLeaderboard }: Props) {
           <span className="preview-fruit">🔦</span>
         </div>
       </div>
+
+      <QrShareModal
+        open={isQrOpen}
+        gameUrl={gameUrl}
+        onClose={() => setIsQrOpen(false)}
+      />
     </div>
   );
 }

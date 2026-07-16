@@ -758,6 +758,62 @@ Réalisé :
 
 abandon du runner ;
 validation du nouveau gameplay tactile ;
+
+2026-07-16 — Identite anonyme Supabase et pseudo verrouille
+
+Realise :
+
+- Ajout d'une migration SQL versionnee : supabase/migrations/20260716190000_anonymous_identity.sql.
+- Table heinz_fest_jungle_scores adaptee avec user_id, pseudo_normalized, pseudo_change_count, last_pseudo_changed_at, updated_at.
+- Contrainte d'unicite sur user_id (partielle) et sur pseudo_normalized (partielle).
+- Fonction SQL normalize_player_pseudo(value text) (trim + espaces compacts + lowercase).
+- Fonction SQL get_my_player_profile() basee sur auth.uid().
+- Fonction SQL save_my_best_score(...) atomique, liee a auth.uid(), pseudo initial uniquement a la creation.
+- Fonction SQL change_my_pseudo(requested_pseudo text) avec :
+  - premiere modification immediate (pseudo_change_count de 0 a 1),
+  - cooldown de 30 jours pour les suivantes,
+  - next_pseudo_change_at renvoye,
+  - meme pseudo normalise ignore sans consommer de changement.
+- RLS maintenue active et ecritures directes interdites (insert/update/delete revoques pour anon/authenticated).
+- Vue publique de classement : heinz_fest_jungle_leaderboard (sans champs sensibles).
+- Service frontend d'auth anonyme : src/services/authService.ts avec ensureAnonymousSession() et promesse partagee.
+- Service frontend joueur : src/services/playerService.ts (getMyPlayerProfile, saveMyBestScore, changeMyPseudo, mapping erreurs).
+- Initialisation anonyme non bloquante ajoutee dans src/App.tsx sans casser le deblocage audio (playWaitingMusic reste rattache au clic).
+- ResultScreen refondu pour :
+  - premier score avec pseudo obligatoire,
+  - profil existant en lecture seule,
+  - enregistrement du meilleur score lie a user_id,
+  - edition pseudo separee avec regles serveur.
+- scoreService bascule sur la vue leaderboard et flux anonyme.
+- supabase-schema.sql mis a jour comme schema de reference pour nouvelles installations.
+
+Fichiers crees :
+
+- supabase/migrations/20260716190000_anonymous_identity.sql
+- src/services/authService.ts
+- src/services/playerService.ts
+- src/types/player.ts
+
+Fichiers modifies :
+
+- src/App.tsx
+- src/components/ResultScreen.tsx
+- src/services/scoreService.ts
+- supabase-schema.sql
+
+Verification technique :
+
+- npm run build lance apres implementation.
+- Build attendu vert (a reconfirmer a la fin de la session courante).
+
+Action manuelle Supabase a verifier :
+
+- Supabase Dashboard -> Authentication -> Providers/Sign In -> activer Anonymous Sign-Ins.
+
+Comportement apres effacement des donnees navigateur :
+
+- Une nouvelle identite anonyme est creee par Supabase.
+- L'ancien user_id n'est pas restaure artificiellement.
 validation du titre officiel ;
 validation de l’utilisation du morceau complet ;
 validation des fruits ;
@@ -1252,3 +1308,154 @@ Ne lance pas Vite dans une commande qui bloque indéfiniment ta session.
 Arrête-toi uniquement en cas de véritable blocage nécessitant mon intervention.
 
 Commence maintenant et continue jusqu’à obtenir une partie complète jouable.
+
+---
+
+2026-07-16 — Complement avatar joueur Supabase Storage
+
+Objectif realise : ajout d'un avatar facultatif, lie a auth.uid(), sans impact sur les regles pseudo (modification gratuite + cooldown 30 jours).
+
+Points implementes :
+
+- Avatar facultatif apres creation du profil.
+- Avatar stocke dans Supabase Storage (bucket player-avatars), jamais en base64/localStorage/profil auth.
+- Bucket public en lecture, limite 2 Mo, types acceptes image/jpeg image/png image/webp.
+- Chemin avatar strict par joueur : <user_id>/avatar.webp.
+- Remplacement libre via upsert sur le meme chemin (pas d'accumulation de fichiers).
+- Suppression avatar possible a tout moment.
+- Aucun cooldown avatar, aucun compteur avatar, aucune interaction avec pseudo_change_count ou last_pseudo_changed_at.
+- Colonnes ajoutees au profil : avatar_path, avatar_updated_at.
+- URL publique calculee cote frontend avec version stable ?v=avatar_updated_at.
+- Fallback visuel avatar (🧭) si avatar absent, sans image casse.
+
+Migration SQL ajoutee :
+
+- supabase/migrations/20260716203000_player_avatars.sql
+
+Contenu migration :
+
+- alter table public.heinz_fest_jungle_scores : avatar_path, avatar_updated_at.
+- configuration/maj bucket storage player-avatars.
+- policies RLS storage.objects :
+  - lecture publique bucket avatar ;
+  - insert/update/delete limites au dossier auth.uid()::text.
+- vue public.heinz_fest_jungle_leaderboard enrichie avec avatar_path/avatar_updated_at.
+- fonctions RPC ajoutees :
+  - set_my_avatar(requested_avatar_path text)
+  - remove_my_avatar()
+- fonctions RPC profil/score/pseudo recreees avec retour avatar_path/avatar_updated_at.
+
+Frontend avatar :
+
+- src/services/playerService.ts
+  - prepareAvatarImage(file): recadrage carre centre, resize 256x256, export WebP quality 0.82, validation type/taille.
+  - uploadMyAvatar(file)
+  - removeMyAvatar()
+  - getAvatarPublicUrl(avatarPath, avatarUpdatedAt)
+  - mapping erreurs metier avatar en messages FR.
+- src/components/AvatarEditor.tsx
+  - choix image, apercu avant envoi, confirmer, choisir une autre image, annuler.
+  - suppression avatar.
+  - anti double envoi pendant upload.
+- src/components/ResultScreen.tsx
+  - integration AvatarEditor dans zone profil.
+  - onboarding post-creation profil avec action PASSER POUR LE MOMENT.
+- src/components/Leaderboard.tsx
+  - affichage avatar public + fallback.
+- src/services/scoreService.ts
+  - requete classement enrichie avatar_path/avatar_updated_at + avatarUrl.
+- src/styles.css
+  - classes avatar profile/classement + responsive mobile.
+- src/types/player.ts
+  - PlayerProfile enrichi avec avatarPath/avatarUpdatedAt/avatarUrl.
+
+Fichier de reference schema mis a jour :
+
+- supabase-schema.sql (colonnes avatar + vue leaderboard + bucket player-avatars).
+
+Verification technique :
+
+- npm run build execute apres implementation.
+- Resultat : OK (build vert, warning non bloquant sur taille de chunk JS).
+
+Actions manuelles Supabase :
+
+- Verifier que Anonymous Sign-Ins reste active dans Authentication.
+- Appliquer les migrations SQL, notamment 20260716203000_player_avatars.sql.
+
+---
+
+2026-07-16 — Consolidation auth anonyme, SQL idempotent et durcissement RLS
+
+Etat des lieux complete avant modification :
+
+- AGENT.md lu entierement.
+- PROJECT_MEMORY.md lu entierement.
+- Inspection de package.json, App.tsx, authService.ts, supabase.ts, playerService.ts, scoreService.ts, ResultScreen.tsx, Leaderboard.tsx, types player, dossier supabase, migrations SQL existantes et supabase-schema.sql.
+
+Correctifs realises :
+
+- Gestion centralisee des erreurs auth anonymes dans src/services/authService.ts.
+- Ajout du code stable ANONYMOUS_AUTH_DISABLED.
+- Un seul console.error explicite en dev quand Anonymous Sign-Ins est desactive, avec action Dashboard.
+- Promesse partagee ensureAnonymousSession conservee et reset en cas d'echec.
+- Suppression du spam de logs auth dans src/App.tsx (les catches n'ecrivent plus en double).
+- Flux audio preserve : playWaitingMusic reste declenche directement sur clic utilisateur.
+- Traduction frontend de ANONYMOUS_AUTH_DISABLED vers message joueur generique dans src/services/playerService.ts.
+- Alias getLeaderboard ajoute dans src/services/scoreService.ts.
+
+Migration creee :
+
+- supabase/migrations/20260716233000_identity_hardening.sql
+
+Contenu principal de la migration :
+
+- normalize_player_pseudo renforcee (trim + compact spaces + lowercase + rejet valeur vide).
+- Contraintes table ajoutees de maniere idempotente :
+  - score >= 0
+  - max_combo >= 0
+  - accuracy entre 0 et 100
+- Bucket player-avatars maintenu en idempotent (public, 2 Mo, jpeg/png/webp).
+- Policies storage.objects recreatees de maniere idempotente (insert/select/update/delete uniquement dans le dossier auth.uid()).
+- RLS table scores activee, anciennes policies obsoletes supprimees.
+- Ecritures directes table revoquees (anon/authenticated).
+- Lecture directe table revoquee pour anon/authenticated.
+- Vue publique heinz_fest_jungle_leaderboard maintenue (pseudo, score, accuracy, max_combo, avatar_path, avatar_updated_at, created_at).
+- RPC security definer recreees avec search_path vide et grants execute a authenticated uniquement :
+  - get_my_player_profile
+  - save_my_best_score
+  - change_my_pseudo
+  - set_my_avatar
+  - remove_my_avatar
+
+Schema de reference mis a jour :
+
+- supabase-schema.sql aligne avec contraintes score/accuracy/combo, idempotence policies et lecture publique via vue leaderboard.
+
+Fichiers modifies :
+
+- src/services/authService.ts
+- src/App.tsx
+- src/types/player.ts
+- src/services/playerService.ts
+- src/services/scoreService.ts
+- supabase-schema.sql
+- PROJECT_MEMORY.md
+
+Fichiers crees :
+
+- supabase/migrations/20260716233000_identity_hardening.sql
+
+Verification technique :
+
+- npm run build execute
+- resultat : OK (warning non bloquant de taille de chunk)
+
+ACTION MANUELLE OBLIGATOIRE :
+
+- Supabase Dashboard -> Authentication -> Providers -> Anonymous -> Enable Anonymous Sign-Ins -> Save
+
+Actions manuelles restantes :
+
+- Appliquer les migrations SQL dans l'ordre en environnement cible.
+- Verifier que le user anonyme apparait dans Authentication -> Users apres rafraichissement de l'app.

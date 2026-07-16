@@ -1,10 +1,18 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { QrShareModal } from './QrShareModal';
 
 interface Props {
   onEnter: () => void;
 }
 
 export function WelcomeScreen({ onEnter }: Props) {
+  const gameUrl = window.location.origin;
+  const [isQrOpen, setIsQrOpen] = useState(false);
+
+  const handleOpenQrCode = () => {
+    setIsQrOpen(true);
+  };
+
   return (
     <div className="screen welcome-screen expedition-background">
       <div className="welcome-jungle-background" />
@@ -43,6 +51,15 @@ export function WelcomeScreen({ onEnter }: Props) {
         <p className="welcome-audio-notice">
           Active le son pour écouter le carnet se mettre à vivre.
         </p>
+
+        <button
+          type="button"
+          className="welcome-qr-link"
+          onClick={handleOpenQrCode}
+          aria-label="Ouvrir le QR code pour partager le jeu"
+        >
+          PARTAGER LE JEU EN QR CODE
+        </button>
       </div>
 
       <div className="welcome-leaves welcome-leaves-left">
@@ -52,6 +69,12 @@ export function WelcomeScreen({ onEnter }: Props) {
       <div className="welcome-leaves welcome-leaves-right">
         📷
       </div>
+
+      <QrShareModal
+        open={isQrOpen}
+        gameUrl={gameUrl}
+        onClose={() => setIsQrOpen(false)}
+      />
     </div>
   );
 }

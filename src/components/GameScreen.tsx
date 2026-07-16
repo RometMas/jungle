@@ -16,6 +16,8 @@ import {
   EVT_SCORE,
   EVT_JUDGMENT,
   EVT_SECTION,
+  EVT_FLASH,
+  FlashPayload,
   JudgmentPayload,
   ScorePayload,
   SectionPayload,
@@ -41,9 +43,11 @@ export function GameScreen({ onGameOver, onHome }: Props) {
   const [multiplier, setMultiplier] = useState(1);
   const [judgment, setJudgment] = useState<Judgment | ''>('');
   const [sectionTransition, setSectionTransition] = useState<SectionPayload | null>(null);
+  const [flashMessage, setFlashMessage] = useState<FlashPayload | null>(null);
   const countdownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const tutorialTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sectionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const flashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownStartedRef = useRef(false);
 
   function cleanup() {
@@ -58,6 +62,10 @@ export function GameScreen({ onGameOver, onHome }: Props) {
     if (sectionTimerRef.current) {
       clearTimeout(sectionTimerRef.current);
       sectionTimerRef.current = null;
+    }
+    if (flashTimerRef.current) {
+      clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = null;
     }
 
     resizeObserverRef.current?.disconnect();
@@ -84,6 +92,7 @@ export function GameScreen({ onGameOver, onHome }: Props) {
     setMultiplier(1);
     setJudgment('');
     setSectionTransition(null);
+    setFlashMessage(null);
 
     void playWaitingMusic();
 
@@ -190,6 +199,18 @@ export function GameScreen({ onGameOver, onHome }: Props) {
         }, data.durationMs);
       }) as any);
 
+      on(EVT_FLASH, ((data: FlashPayload) => {
+        if (flashTimerRef.current) {
+          clearTimeout(flashTimerRef.current);
+        }
+
+        setFlashMessage(data);
+        flashTimerRef.current = setTimeout(() => {
+          setFlashMessage(null);
+          flashTimerRef.current = null;
+        }, data.durationMs);
+      }) as any);
+
       on(EVT_GAME_OVER, ((results: GameResults) => {
         stopGameplayMusic();
         onGameOver(results);
@@ -261,6 +282,21 @@ export function GameScreen({ onGameOver, onHome }: Props) {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {phase === 'playing' && flashMessage && (
+        <div
+          key={flashMessage.id}
+          className="game-flash-message"
+          style={{
+            left: `${flashMessage.xPercent}%`,
+            top: `${flashMessage.yPercent}%`,
+            animationDuration: `${flashMessage.durationMs}ms`,
+            ['--flash-rotation' as any]: `${flashMessage.rotationDeg}deg`,
+          }}
+        >
+          {flashMessage.text}
         </div>
       )}
 

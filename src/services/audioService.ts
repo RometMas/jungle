@@ -42,11 +42,15 @@ async function safePlay(
     await audio.play();
     return true;
   } catch (error) {
+    const isInterruptedPlay =
+      error instanceof DOMException
+      && error.name === 'AbortError';
+
     const isAutoplayRestriction =
       error instanceof DOMException
       && error.name === 'NotAllowedError';
 
-    if (!isAutoplayRestriction) {
+    if (!isAutoplayRestriction && !isInterruptedPlay) {
       console.error(
         `[AUDIO] Impossible de jouer ${label}`,
         error
@@ -100,6 +104,19 @@ export function stopGameplayMusic(): void {
 export function getGameplayTimeMs(): number {
   if (!gameplayAudio) return 0;
   return gameplayAudio.currentTime * 1000;
+}
+
+export function seekGameplayByMs(deltaMs: number): number {
+  const audio = getGameplay();
+  const durationMs = getGameplayDurationMs();
+  const currentMs = audio.currentTime * 1000;
+  const targetMs = currentMs + deltaMs;
+  const clampedMs = durationMs > 0
+    ? Math.max(0, Math.min(durationMs, targetMs))
+    : Math.max(0, targetMs);
+
+  audio.currentTime = clampedMs / 1000;
+  return clampedMs;
 }
 
 export function getGameplayDurationMs(): number {
