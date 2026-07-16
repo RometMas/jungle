@@ -38,11 +38,24 @@ export interface TimedSectionTransition
 }
 
 const SECTION_TRANSITION_DURATION_MS = 2800;
+const RHYTHM_BPM = 100.45;
+const RHYTHM_BEAT_MS = 60000 / RHYTHM_BPM;
+const RHYTHM_ANCHOR_MS = 43;
+const RHYTHM_GRID_DIVISION = 0.5;
+
+function snapToRhythm(
+  timeMs: number,
+  division: number = RHYTHM_GRID_DIVISION
+): number {
+  const stepMs = RHYTHM_BEAT_MS * division;
+  const snapped = Math.round((timeMs - RHYTHM_ANCHOR_MS) / stepMs) * stepMs + RHYTHM_ANCHOR_MS;
+  return Math.max(0, Math.round(snapped));
+}
 
 export const SECTION_TRANSITIONS: TimedSectionTransition[] = [
   {
     id: 'jungle-awakens',
-    timeMs: 30000,
+    timeMs: snapToRhythm(30000),
     durationMs: SECTION_TRANSITION_DURATION_MS,
     title: 'ÉTAPE 2',
     subtitle: 'LA JUNGLE S’ÉVEILLE • Évite le matériel contaminé',
@@ -51,7 +64,7 @@ export const SECTION_TRANSITIONS: TimedSectionTransition[] = [
   },
   {
     id: 'speed-up',
-    timeMs: 60000,
+    timeMs: snapToRhythm(60000),
     durationMs: SECTION_TRANSITION_DURATION_MS,
     title: 'ÉTAPE 3',
     subtitle: 'UNE RELIQUE A ÉTÉ REPÉRÉE • Attrape-la vite',
@@ -60,7 +73,7 @@ export const SECTION_TRANSITIONS: TimedSectionTransition[] = [
   },
   {
     id: 'wild-mode',
-    timeMs: 90000,
+    timeMs: snapToRhythm(90000),
     durationMs: SECTION_TRANSITION_DURATION_MS,
     title: 'ÉTAPE 4',
     subtitle: 'TERRITOIRE SAUVAGE • Garde ta série intacte',
@@ -69,7 +82,7 @@ export const SECTION_TRANSITIONS: TimedSectionTransition[] = [
   },
   {
     id: 'temple-near',
-    timeMs: 118000,
+    timeMs: snapToRhythm(118000),
     durationMs: SECTION_TRANSITION_DURATION_MS,
     title: 'ÉTAPE 5',
     subtitle: 'LE TEMPLE EST PROCHE • Le terrain devient dangereux',
@@ -78,7 +91,7 @@ export const SECTION_TRANSITIONS: TimedSectionTransition[] = [
   },
   {
     id: 'final-push',
-    timeMs: 150000,
+    timeMs: snapToRhythm(150000),
     durationMs: SECTION_TRANSITION_DURATION_MS,
     title: 'DERNIÈRE ÉTAPE',
     subtitle: 'TOUT DONNER • Le temple est juste devant toi',
@@ -196,7 +209,7 @@ function generateRepeatedPattern(
 
     targets.push({
       id: `t${baseIdx + targetCounter}`,
-      timeMs: Math.round(currentTime),
+      timeMs: snapToRhythm(currentTime),
       xPercent: position.xPercent,
       yPercent: position.yPercent,
       type: pick(baseIdx + targetCounter),
@@ -253,7 +266,7 @@ function createSpecialTargetEventsForStage(
       events.push({
         id: `special-rotten-${indexOffset}-${events.length}`,
         kind: 'rotten',
-        timeMs: rottenTime,
+        timeMs: snapToRhythm(rottenTime),
         durationMs: config.rottenDurationMs,
         startXPercent: pos(ROTTEN_POSITION_CYCLE[rottenIndex % ROTTEN_POSITION_CYCLE.length]).xPercent,
         startYPercent: pos(ROTTEN_POSITION_CYCLE[rottenIndex % ROTTEN_POSITION_CYCLE.length]).yPercent,
@@ -279,7 +292,7 @@ function createSpecialTargetEventsForStage(
         events.push({
           id: `special-bonus-${indexOffset}-${events.length}`,
           kind: 'bonus',
-          timeMs: bonusTime,
+          timeMs: snapToRhythm(bonusTime),
           durationMs: config.bonusDurationMs,
           startXPercent: trajectory.startXPercent,
           startYPercent: trajectory.startYPercent,
@@ -658,7 +671,7 @@ export function generateBeatmap(
   if (durationMs > 1200) {
     all.push({
       id: `t${nextTargetIndex}`,
-      timeMs: Math.round(
+      timeMs: snapToRhythm(
         durationMs - 1200
       ),
       xPercent:
