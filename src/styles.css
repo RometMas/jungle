@@ -1106,16 +1106,15 @@ html, body, #root {
   position: absolute;
   z-index: 45;
   left: 50%;
-  bottom: max(8px, env(safe-area-inset-bottom));
+  bottom: 0;
   transform: translateX(-50%);
-  width: min(92vw, 640px);
-  height: clamp(30px, 6.8vh, 58px);
+  width: 100%;
+  height: 20%;
   pointer-events: none;
-  border-radius: 12px;
   overflow: hidden;
-  background: linear-gradient(180deg, rgba(17, 12, 9, 0.25), rgba(17, 12, 9, 0.46));
-  border: 1px solid rgba(208, 170, 103, 0.28);
-  box-shadow: inset 0 0 18px rgba(255, 184, 92, 0.12), 0 8px 20px rgba(0, 0, 0, 0.25);
+  background: transparent;
+  border: none;
+  box-shadow: none;
 }
 
 .audio-spectrum-canvas {

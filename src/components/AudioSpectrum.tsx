@@ -13,61 +13,14 @@ type AudioBands = {
   beat: boolean;
 };
 
-type Firefly = {
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  life: number;
-  maxLife: number;
-  size: number;
-  twinkle: number;
-};
-
-type Ripple = {
-  x: number;
-  y: number;
-  radius: number;
-  life: number;
-  maxLife: number;
-  strength: number;
-};
-
 const CONFIG = {
   enabled: true,
-  smoothing: 0.2,
-  bass: {
-    sensitivity: 1.06,
-    portalScale: 0.12,
-    glowIntensity: 0.8,
-  },
-  mid: {
-    sensitivity: 1.0,
-    decorMovement: 0.55,
-  },
-  treble: {
-    sensitivity: 1.08,
-    particleIntensity: 1.0,
-  },
-  beat: {
-    threshold: 0.7,
-    cooldownMs: 180,
-  },
-  portal: {
-    baseRadiusRatio: 0.18,
-  },
-  fireflies: {
-    maxCount: 34,
-    baseSpawnPerSec: 6,
-    lifeMsMin: 1000,
-    lifeMsMax: 2200,
-    baseSpeed: 16,
-  },
-  ripple: {
-    maxCount: 8,
-    durationMs: 720,
-    expansionPerSec: 68,
-  },
+  smoothing: 0.18,
+  beatThreshold: 0.72,
+  beatCooldownMs: 180,
+  maxWaveHeightRatio: 0.2,
+  waveCount: 3,
+  lineWidth: 1.6,
 };
 
 function clamp01(value: number): number {
@@ -78,7 +31,7 @@ function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
 }
 
-function rangeAverage(data: Uint8Array, start: number, end: number): number {
+function averageRange(data: Uint8Array, start: number, end: number): number {
   const safeStart = Math.max(0, Math.min(data.length - 1, start));
   const safeEnd = Math.max(safeStart + 1, Math.min(data.length, end));
   let sum = 0;
@@ -101,9 +54,8 @@ export function AudioSpectrum({ active }: Props) {
   });
   const peakRef = useRef({ bass: 0.45, mid: 0.45, treble: 0.45 });
   const lastBeatAtRef = useRef(0);
-  const firefliesRef = useRef<Firefly[]>([]);
-  const ripplesRef = useRef<Ripple[]>([]);
-  const portalPulseRef = useRef(0);
+  const waveEnergyRef = useRef(0);
+  const wavePhaseRef = useRef(0);
 
   useEffect(() => {
     if (!active || !CONFIG.enabled) {
@@ -121,7 +73,6 @@ export function AudioSpectrum({ active }: Props) {
     }
 
     let frameId = 0;
-    let idleTick = 0;
     let previousTs = performance.now();
 
     const resizeCanvas = () => {
@@ -133,7 +84,7 @@ export function AudioSpectrum({ active }: Props) {
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     };
 
-    const computeAudioBands = (nowMs: number): AudioBands => {
+    const computeBands = (nowMs: number): AudioBands => {
       const analyser = getGameplayAnalyser();
       if (!analyser) {
         return { bass: 0, mid: 0, treble: 0, overall: 0, beat: false };
@@ -142,17 +93,17 @@ export function AudioSpectrum({ active }: Props) {
       const data = new Uint8Array(analyser.frequencyBinCount);
       analyser.getByteFrequencyData(data);
 
-      const bassRaw = rangeAverage(data, 1, Math.floor(data.length * 0.12));
-      const midRaw = rangeAverage(data, Math.floor(data.length * 0.12), Math.floor(data.length * 0.48));
-      const trebleRaw = rangeAverage(data, Math.floor(data.length * 0.48), Math.floor(data.length * 0.9));
+      const bassRaw = averageRange(data, 1, Math.floor(data.length * 0.12));
+      const midRaw = averageRange(data, Math.floor(data.length * 0.12), Math.floor(data.length * 0.48));
+      const trebleRaw = averageRange(data, Math.floor(data.length * 0.48), Math.floor(data.length * 0.9));
 
-      peakRef.current.bass = Math.max(bassRaw, peakRef.current.bass * 0.992);
-      peakRef.current.mid = Math.max(midRaw, peakRef.current.mid * 0.992);
-      peakRef.current.treble = Math.max(trebleRaw, peakRef.current.treble * 0.992);
+      peakRef.current.bass = Math.max(bassRaw, peakRef.current.bass * 0.994);
+      peakRef.current.mid = Math.max(midRaw, peakRef.current.mid * 0.994);
+      peakRef.current.treble = Math.max(trebleRaw, peakRef.current.treble * 0.994);
 
-      const bassNorm = clamp01((bassRaw / (peakRef.current.bass + 0.1)) * CONFIG.bass.sensitivity);
-      const midNorm = clamp01((midRaw / (peakRef.current.mid + 0.1)) * CONFIG.mid.sensitivity);
-      const trebleNorm = clamp01((trebleRaw / (peakRef.current.treble + 0.1)) * CONFIG.treble.sensitivity);
+      const bassNorm = clamp01(bassRaw / Math.max(0.15, peakRef.current.bass + 0.08));
+      const midNorm = clamp01(midRaw / Math.max(0.15, peakRef.current.mid + 0.08));
+      const trebleNorm = clamp01(trebleRaw / Math.max(0.15, peakRef.current.treble + 0.08));
 
       const previous = smoothedBandsRef.current;
       const smoothed: AudioBands = {
@@ -163,10 +114,10 @@ export function AudioSpectrum({ active }: Props) {
         beat: false,
       };
 
-      smoothed.overall = clamp01((smoothed.bass * 0.44) + (smoothed.mid * 0.33) + (smoothed.treble * 0.23));
+      smoothed.overall = clamp01(smoothed.bass * 0.46 + smoothed.mid * 0.33 + smoothed.treble * 0.21);
 
-      const canBeat = nowMs - lastBeatAtRef.current > CONFIG.beat.cooldownMs;
-      smoothed.beat = canBeat && smoothed.bass > CONFIG.beat.threshold;
+      const canBeat = nowMs - lastBeatAtRef.current > CONFIG.beatCooldownMs;
+      smoothed.beat = canBeat && smoothed.bass > CONFIG.beatThreshold;
       if (smoothed.beat) {
         lastBeatAtRef.current = nowMs;
       }
@@ -175,180 +126,93 @@ export function AudioSpectrum({ active }: Props) {
       return smoothed;
     };
 
-    const spawnFirefly = (width: number, height: number, intensity: number) => {
-      const list = firefliesRef.current;
-      if (list.length >= CONFIG.fireflies.maxCount) {
-        return;
-      }
+    const drawWaveBand = (bands: AudioBands, nowMs: number, width: number, height: number) => {
+      const bandHeight = Math.max(20, height * CONFIG.maxWaveHeightRatio);
+      const topY = height - bandHeight;
+      const baseY = height;
+      const innerHeight = bandHeight;
 
-      const speed = CONFIG.fireflies.baseSpeed * (0.5 + intensity * 1.1);
-      const lifeMs = lerp(CONFIG.fireflies.lifeMsMin, CONFIG.fireflies.lifeMsMax, Math.random());
-      const angle = lerp(-Math.PI * 0.95, -Math.PI * 0.05, Math.random());
+      const ambient = 0.08 + bands.overall * 0.18;
+      const glow = 0.14 + bands.bass * 0.22;
 
-      list.push({
-        x: lerp(width * 0.08, width * 0.92, Math.random()),
-        y: lerp(height * 0.58, height * 0.95, Math.random()),
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed * 0.5,
-        life: lifeMs,
-        maxLife: lifeMs,
-        size: lerp(1.2, 2.9, Math.random()),
-        twinkle: Math.random() * Math.PI * 2,
-      });
-    };
+      const mist = ctx.createLinearGradient(0, topY, 0, baseY);
+      mist.addColorStop(0, `rgba(38, 22, 16, ${ambient.toFixed(3)})`);
+      mist.addColorStop(0.7, `rgba(66, 42, 25, ${(ambient + 0.08).toFixed(3)})`);
+      mist.addColorStop(1, `rgba(18, 12, 8, ${(ambient + 0.12).toFixed(3)})`);
+      ctx.fillStyle = mist;
+      ctx.fillRect(0, topY, width, bandHeight);
 
-    const updateVisualState = (bands: AudioBands, dtMs: number, width: number, height: number) => {
-      portalPulseRef.current = lerp(portalPulseRef.current, bands.bass, 0.18);
+      const glowGradient = ctx.createLinearGradient(0, topY, 0, baseY);
+      glowGradient.addColorStop(0, `rgba(255, 208, 122, ${(glow * 0.35).toFixed(3)})`);
+      glowGradient.addColorStop(1, 'rgba(255, 208, 122, 0)');
+      ctx.fillStyle = glowGradient;
+      ctx.fillRect(0, topY, width, bandHeight);
 
-      if (bands.beat && ripplesRef.current.length < CONFIG.ripple.maxCount) {
-        ripplesRef.current.push({
-          x: width * 0.5,
-          y: height * 0.78,
-          radius: width * 0.06,
-          life: CONFIG.ripple.durationMs,
-          maxLife: CONFIG.ripple.durationMs,
-          strength: bands.bass,
-        });
-      }
+      wavePhaseRef.current += 0.014 + bands.overall * 0.02;
+      waveEnergyRef.current = lerp(waveEnergyRef.current, bands.bass * 0.8 + bands.mid * 0.18 + bands.treble * 0.08, 0.1);
 
-      const spawnRate = (CONFIG.fireflies.baseSpawnPerSec * (0.35 + bands.treble * CONFIG.treble.particleIntensity))
-        * (dtMs / 1000);
-      const spawnCount = Math.floor(spawnRate + Math.random());
-      for (let i = 0; i < spawnCount; i += 1) {
-        spawnFirefly(width, height, bands.treble);
-      }
+      const waveCount = CONFIG.waveCount;
+      const points = 72;
+      const amplitude = innerHeight * (0.12 + waveEnergyRef.current * 0.52);
+      const lineColors = [
+        { color: 'rgba(255, 220, 150, 0.72)', opacity: 0.72 },
+        { color: 'rgba(227, 168, 95, 0.5)', opacity: 0.5 },
+        { color: 'rgba(136, 197, 132, 0.28)', opacity: 0.28 },
+      ];
 
-      for (let i = firefliesRef.current.length - 1; i >= 0; i -= 1) {
-        const p = firefliesRef.current[i];
-        p.life -= dtMs;
-        p.twinkle += dtMs * 0.008;
-        p.x += p.vx * (dtMs / 1000);
-        p.y += p.vy * (dtMs / 1000);
-        p.y -= bands.treble * 8 * (dtMs / 1000);
+      for (let wave = 0; wave < waveCount; wave += 1) {
+        const offset = wave * innerHeight * 0.18;
+        const parallax = 1 - wave * 0.18;
+        const amplitudeWave = amplitude * parallax;
+        const baseLine = topY + bandHeight * (0.88 - wave * 0.14);
+        const stroke = lineColors[wave];
 
-        if (p.life <= 0 || p.x < -10 || p.x > width + 10 || p.y < -10 || p.y > height + 10) {
-          firefliesRef.current.splice(i, 1);
-        }
-      }
-
-      for (let i = ripplesRef.current.length - 1; i >= 0; i -= 1) {
-        const r = ripplesRef.current[i];
-        r.life -= dtMs;
-        r.radius += CONFIG.ripple.expansionPerSec * (dtMs / 1000);
-        if (r.life <= 0) {
-          ripplesRef.current.splice(i, 1);
-        }
-      }
-    };
-
-    const drawScene = (bands: AudioBands, nowMs: number, width: number, height: number) => {
-      const portalCenterX = width * 0.5;
-      const portalCenterY = height * 0.62;
-      const baseRadius = Math.max(9, height * CONFIG.portal.baseRadiusRatio);
-      const portalScale = 1 + (portalPulseRef.current * CONFIG.bass.portalScale);
-      const portalRadius = baseRadius * portalScale;
-
-      const bgGradient = ctx.createLinearGradient(0, 0, 0, height);
-      bgGradient.addColorStop(0, 'rgba(15, 20, 14, 0.14)');
-      bgGradient.addColorStop(1, 'rgba(17, 11, 9, 0.56)');
-      ctx.fillStyle = bgGradient;
-      ctx.fillRect(0, 0, width, height);
-
-      const midSway = bands.mid * CONFIG.mid.decorMovement;
-      for (let i = 0; i < 4; i += 1) {
-        const y = height * (0.32 + i * 0.1);
-        const sway = Math.sin((nowMs * 0.0011) + i * 0.85) * (4 + midSway * 10);
         ctx.beginPath();
-        ctx.moveTo(0, y);
-        ctx.bezierCurveTo(width * 0.2, y + sway, width * 0.8, y - sway, width, y + sway * 0.4);
-        ctx.strokeStyle = `rgba(120, 170, 120, ${(0.05 + bands.mid * 0.14).toFixed(3)})`;
-        ctx.lineWidth = 1;
+        for (let i = 0; i <= points; i += 1) {
+          const t = i / points;
+          const x = t * width;
+          const lowWave = Math.sin(t * Math.PI * 2.2 + wavePhaseRef.current * (1.15 + wave * 0.1));
+          const midWave = Math.sin(t * Math.PI * 5.1 - wavePhaseRef.current * (0.8 + wave * 0.05));
+          const tremor = Math.sin(nowMs * 0.0012 + t * 18 + wave) * bands.treble * 4;
+          const y = baseLine - (lowWave * amplitudeWave * 0.7) - (midWave * amplitudeWave * 0.22) - tremor;
+
+          if (i === 0) {
+            ctx.moveTo(x, y);
+          } else {
+            ctx.lineTo(x, y);
+          }
+        }
+
+        ctx.strokeStyle = stroke.color;
+        ctx.lineWidth = CONFIG.lineWidth + wave * 0.12;
+        ctx.shadowColor = 'rgba(255, 204, 127, 0.35)';
+        ctx.shadowBlur = 10 - wave * 2;
         ctx.stroke();
       }
 
-      const haloRadius = portalRadius * (1.9 + bands.bass * 0.9);
-      const halo = ctx.createRadialGradient(
-        portalCenterX,
-        portalCenterY,
-        portalRadius * 0.2,
-        portalCenterX,
-        portalCenterY,
-        haloRadius
-      );
-      const glow = clamp01(0.18 + bands.bass * CONFIG.bass.glowIntensity);
-      halo.addColorStop(0, `rgba(255, 212, 128, ${(0.2 + glow * 0.45).toFixed(3)})`);
-      halo.addColorStop(1, 'rgba(255, 176, 92, 0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(portalCenterX, portalCenterY, haloRadius, 0, Math.PI * 2);
-      ctx.fill();
-
-      const portal = ctx.createRadialGradient(
-        portalCenterX,
-        portalCenterY,
-        portalRadius * 0.15,
-        portalCenterX,
-        portalCenterY,
-        portalRadius
-      );
-      portal.addColorStop(0, 'rgba(255, 239, 185, 0.95)');
-      portal.addColorStop(0.55, `rgba(255, 190, 120, ${(0.6 + bands.bass * 0.25).toFixed(3)})`);
-      portal.addColorStop(1, 'rgba(196, 108, 64, 0.3)');
-      ctx.fillStyle = portal;
-      ctx.beginPath();
-      ctx.arc(portalCenterX, portalCenterY, portalRadius, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = `rgba(255, 227, 160, ${(0.35 + bands.bass * 0.45).toFixed(3)})`;
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.arc(portalCenterX, portalCenterY, portalRadius * 1.15, 0, Math.PI * 2);
-      ctx.stroke();
-
-      const waterY = height * 0.82;
-      ctx.fillStyle = `rgba(76, 122, 127, ${(0.12 + bands.mid * 0.18).toFixed(3)})`;
-      ctx.fillRect(0, waterY, width, height - waterY);
-
-      for (const ripple of ripplesRef.current) {
-        const lifeRatio = clamp01(ripple.life / ripple.maxLife);
-        ctx.strokeStyle = `rgba(196, 228, 228, ${(lifeRatio * 0.32 * ripple.strength).toFixed(3)})`;
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(ripple.x, ripple.y, ripple.radius, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-
-      for (const p of firefliesRef.current) {
-        const lifeRatio = clamp01(p.life / p.maxLife);
-        const twinkle = 0.65 + Math.sin(p.twinkle) * 0.35;
-        const alpha = clamp01(lifeRatio * twinkle * (0.4 + bands.treble * 0.7));
-
-        const fireflyGlow = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.size * 4.2);
-        fireflyGlow.addColorStop(0, `rgba(255, 232, 156, ${(alpha * 0.9).toFixed(3)})`);
-        fireflyGlow.addColorStop(1, 'rgba(255, 232, 156, 0)');
-        ctx.fillStyle = fireflyGlow;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * 4.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = `rgba(255, 246, 196, ${(alpha * 1.1).toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
+      if (bands.beat) {
+        const beatGlow = ctx.createRadialGradient(width * 0.5, baseY, 0, width * 0.5, baseY, width * 0.18);
+        beatGlow.addColorStop(0, 'rgba(255, 223, 148, 0.28)');
+        beatGlow.addColorStop(1, 'rgba(255, 223, 148, 0)');
+        ctx.fillStyle = beatGlow;
+        ctx.fillRect(0, topY, width, bandHeight);
       }
     };
 
     const drawIdle = (nowMs: number, width: number, height: number) => {
-      idleTick += 0.035;
-      const pulse = 0.22 + Math.abs(Math.sin(idleTick)) * 0.18;
-      const bands: AudioBands = {
-        bass: pulse,
-        mid: pulse * 0.72,
-        treble: pulse * 0.62,
-        overall: pulse,
-        beat: false,
-      };
-      drawScene(bands, nowMs, width, height);
+      const pulse = 0.24 + Math.abs(Math.sin(nowMs * 0.0013)) * 0.16;
+      drawWaveBand(
+        {
+          bass: pulse,
+          mid: pulse * 0.72,
+          treble: pulse * 0.56,
+          overall: pulse,
+          beat: false,
+        },
+        nowMs,
+        width,
+        height
+      );
     };
 
     resizeCanvas();
@@ -357,7 +221,6 @@ export function AudioSpectrum({ active }: Props) {
     const render = (ts: number) => {
       const width = canvas.clientWidth;
       const height = canvas.clientHeight;
-      const dtMs = Math.min(42, Math.max(12, ts - previousTs));
       previousTs = ts;
 
       ctx.clearRect(0, 0, width, height);
@@ -366,9 +229,8 @@ export function AudioSpectrum({ active }: Props) {
       if (!analyser) {
         drawIdle(ts, width, height);
       } else {
-        const bands = computeAudioBands(ts);
-        updateVisualState(bands, dtMs, width, height);
-        drawScene(bands, ts, width, height);
+        const bands = computeBands(ts);
+        drawWaveBand(bands, ts, width, height);
       }
 
       frameId = requestAnimationFrame(render);
